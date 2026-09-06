@@ -1,0 +1,24 @@
+# Build and compiled classes
+out/
+bin/
+*.class
+
+# Package archives (optional build artifacts)
+*.war
+*.ear
+
+# IDE & editors
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
+
+# OS files
+Thumbs.db
+.DS_Store
+
+# Logs and temp files
+*.log
+scratch/
