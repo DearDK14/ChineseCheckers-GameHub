@@ -32,7 +32,6 @@
     5: [[7,3],[6,2],[6,4],[5,1],[5,3],[5,5],[4,0],[4,2],[4,4],[4,6]]
   };
 
-  // --- SVG Avatars matching Desktop Boy DP / Lady DP ---
   function avatarSvg(type) {
     if (type === "LADY") {
       return `<svg viewBox="0 0 100 100"><defs><linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f472b6"/><stop offset="100%" stop-color="#9333ea"/></linearGradient></defs><circle cx="50" cy="50" r="48" fill="url(#gl)" stroke="#ec4899" stroke-width="3"/><rect x="22" y="34" width="56" height="58" rx="28" fill="#4a2014"/><rect x="20" y="74" width="60" height="30" rx="18" fill="#ec4899"/><rect x="44" y="60" width="12" height="15" fill="#f3b68c"/><rect x="32" y="31" width="36" height="38" rx="18" fill="#facea8"/><circle cx="42" cy="48" r="3" fill="#1e293b"/><circle cx="58" cy="48" r="3" fill="#1e293b"/><path d="M44 57 Q50 63 56 57" stroke="#e11d48" stroke-width="2.5" fill="none" stroke-linecap="round"/><path d="M27 42 Q45 16 72 24 Q74 39 70 46 Q56 32 27 42Z" fill="#5a2717"/><circle cx="69" cy="31" r="4.5" fill="#fef08a"/><circle cx="69" cy="31" r="2" fill="#f43f5e"/></svg>`;
@@ -40,7 +39,6 @@
     return `<svg viewBox="0 0 100 100"><defs><linearGradient id="gb" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#026aa7"/></linearGradient></defs><circle cx="50" cy="50" r="48" fill="url(#gb)" stroke="#0284c7" stroke-width="3"/><rect x="18" y="72" width="64" height="34" rx="20" fill="#0f2a4a"/><polygon points="40,72 50,88 60,72" fill="#eef9fe"/><rect x="44" y="60" width="12" height="15" fill="#f3b68c"/><rect x="31" y="30" width="38" height="40" rx="19" fill="#facea8"/><circle cx="42" cy="48" r="3" fill="#1e293b"/><circle cx="58" cy="48" r="3" fill="#1e293b"/><path d="M44 57 Q50 63 56 57" stroke="#b91c1c" stroke-width="2.5" fill="none" stroke-linecap="round"/><path d="M27 42 Q46 16 69 21 Q74 34 71 42 Q53 28 27 42Z" fill="#3b2213"/></svg>`;
   }
 
-  // --- Lightweight WebAudio Chime Engine ---
   const Sound = (() => {
     let ctx = null;
     let sfx = localStorage.getItem("cc_sfx") !== "false";
@@ -115,7 +113,6 @@
     };
   })();
 
-  // --- Board Helpers ---
   function isValidCell(r, c) {
     if (r < 0 || r >= ROWS || c < 0 || c >= COLS || (r + c) % 2 !== 0) return false;
     const distBot = ROWS - 1 - r;
@@ -155,7 +152,6 @@
     const visited = new Set([`${startR},${startC}`]);
     const queue = [{ r: startR, c: startC, path: [[startR, startC]] }];
     const destMap = new Map();
-
     while (queue.length > 0) {
       const cur = queue.shift();
       for (const [dr, dc] of DIRS) {
@@ -192,7 +188,6 @@
     return count;
   }
 
-  // --- Application State ---
   const state = {
     ws: null,
     connected: false,
@@ -213,7 +208,6 @@
     roomPlayers: [],
     isHost: false,
     pendingRoomAction: null,
-    // Game state
     isGameActive: false,
     isAiMode: false,
     isPaused: false,
@@ -223,7 +217,6 @@
     selectedCell: null,
     hops: [],
     jumpsMap: new Map(),
-    anim: null,
     totalMoves: 0,
     turnSeconds: 30,
     gameStartMs: 0,
@@ -231,13 +224,15 @@
     turnInterval: null,
     clockInterval: null,
     aiTimeout: null,
-    pendingAuthIntent: null // "LOGIN" | "GUEST"
+    pendingAuthIntent: null,
+    menuAngle: 0,
+    activeView: "view-menu"
   };
 
   const $ = (id) => document.getElementById(id);
 
-  // --- View & Modal Navigation ---
   function showView(viewId) {
+    state.activeView = viewId;
     document.querySelectorAll(".view").forEach((el) => el.classList.remove("active"));
     $(viewId).classList.add("active");
     if (viewId === "view-game") renderGameBoard();
@@ -260,12 +255,12 @@
 
   function refreshAccountHeader() {
     $("topbar-avatar").innerHTML = avatarSvg(state.avatarDp);
+    const nameTag = $("topbar-name-tag");
     if (state.username) {
-      $("topbar-username").textContent = "@" + state.username;
-      $("topbar-sub").textContent = "Verified ID • Click for Stats";
+      nameTag.textContent = "@" + state.username;
+      nameTag.classList.remove("hidden");
     } else {
-      $("topbar-username").textContent = state.guestId;
-      $("topbar-sub").textContent = "Guest Mode • Log In / DP";
+      nameTag.classList.add("hidden");
     }
     document.querySelectorAll("[data-dp-icon]").forEach((el) => {
       el.innerHTML = avatarSvg(el.dataset.dpIcon);
@@ -306,7 +301,7 @@
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
   }
 
-  // --- WebSocket Connection & Server Protocol ---
+  // --- WebSocket Connection ---
   function connectWebSocket(onReady) {
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
       if (onReady) onReady();
@@ -323,8 +318,8 @@
 
     ws.onopen = () => {
       state.connected = true;
-      $("conn-badge").textContent = "● ONLINE";
-      $("conn-badge").className = "conn-badge online";
+      $("btn-conn-status").textContent = "● ONLINE";
+      $("btn-conn-status").className = "conn-badge online";
       if (onReady) onReady();
     };
 
@@ -333,11 +328,9 @@
     ws.onclose = () => {
       state.connected = false;
       state.sessionId = null;
-      $("conn-badge").textContent = "● OFFLINE";
-      $("conn-badge").className = "conn-badge offline";
-      setTimeout(() => {
-        if (!state.connected) connectWebSocket();
-      }, 3000);
+      $("btn-conn-status").textContent = "● OFFLINE";
+      $("btn-conn-status").className = "conn-badge offline";
+      setTimeout(() => { if (!state.connected) connectWebSocket(); }, 3000);
     };
   }
 
@@ -571,7 +564,7 @@
     const list = $("room-players-list");
     list.innerHTML = state.roomPlayers.map((p, idx) => `
       <div class="room-player-chip">
-        <span class="avatar-slot">${avatarSvg(p === effectiveName() ? state.avatarDp : (idx % 2 === 1 ? "LADY" : "BOY"))}</span>
+        <span>${avatarSvg(p === effectiveName() ? state.avatarDp : (idx % 2 === 1 ? "LADY" : "BOY"))}</span>
         <span>${escapeHtml(p)}${p === effectiveName() ? " (You)" : ""}${idx === 0 ? " 👑" : ""}</span>
       </div>
     `).join("");
@@ -583,7 +576,7 @@
       : (state.isHost ? "Ready! Click PLAY GAME to start." : "Waiting for Host to start...");
   }
 
-  // --- Offline AI Mode Engine ---
+  // --- AI Mode Engine ---
   function startAiGame() {
     cleanupGameTimers();
     state.isAiMode = true;
@@ -606,9 +599,7 @@
     const board = {};
     const corners = CORNERS_BY_COUNT[players.length];
     players.forEach((p, idx) => {
-      for (const [r, c] of CORNER_CELLS[corners[idx]]) {
-        board[`${r},${c}`] = p;
-      }
+      for (const [r, c] of CORNER_CELLS[corners[idx]]) board[`${r},${c}`] = p;
     });
     state.board = board;
     state.currentPlayer = players[0];
@@ -661,14 +652,12 @@
       if (state.board[`${r},${c}`] !== botName) continue;
       const dist0 = Math.hypot(r - goalR, c - goalC);
       for (const [nr, nc] of getValidHops(state.board, r, c)) {
-        const gain = dist0 - Math.hypot(nr - goalR, nc - goalC);
-        candidates.push({ fr: r, fc: c, tr: nr, tc: nc, path: [[r, c], [nr, nc]], score: gain });
+        candidates.push({ fr: r, fc: c, tr: nr, tc: nc, path: [[r, c], [nr, nc]], score: dist0 - Math.hypot(nr - goalR, nc - goalC) });
       }
       const jMap = getValidJumpsWithPaths(state.board, r, c);
       for (const [key, path] of jMap.entries()) {
         const [nr, nc] = key.split(",").map(Number);
-        const gain = (dist0 - Math.hypot(nr - goalR, nc - goalC)) + 0.65;
-        candidates.push({ fr: r, fc: c, tr: nr, tc: nc, path, score: gain });
+        candidates.push({ fr: r, fc: c, tr: nr, tc: nc, path, score: (dist0 - Math.hypot(nr - goalR, nc - goalC)) + 0.65 });
       }
     }
     if (!candidates.length) return null;
@@ -677,9 +666,7 @@
       const pool = candidates.slice(0, Math.min(5, candidates.length));
       return pool[Math.floor(Math.random() * pool.length)];
     }
-    if (difficulty === "MEDIUM" && candidates.length > 2 && Math.random() < 0.25) {
-      return candidates[1];
-    }
+    if (difficulty === "MEDIUM" && candidates.length > 2 && Math.random() < 0.25) return candidates[1];
     return candidates[0];
   }
 
@@ -691,10 +678,7 @@
       const bot = state.currentPlayer;
       if (!isBot(bot)) return;
       const move = findBestAiMove(bot, state.aiDifficulty);
-      if (!move) {
-        advanceAiTurn();
-        return;
-      }
+      if (!move) { advanceAiTurn(); return; }
       executeLocalMove(bot, move.fr, move.fc, move.tr, move.tc, move.path);
     }, delay);
   }
@@ -703,8 +687,7 @@
     delete state.board[`${fr},${fc}`];
     state.board[`${tr},${tc}`] = player;
     state.totalMoves++;
-    if (path && path.length > 2) Sound.jump();
-    else Sound.move();
+    if (path && path.length > 2) Sound.jump(); else Sound.move();
 
     animateMove(path || [[fr, fc], [tr, tc]], player, () => {
       const won = countPiecesInTarget(state.board, state.players, player) === 10;
@@ -738,15 +721,14 @@
     localStorage.setItem("cc_ai_games", String(state.aiGames));
   }
 
-  // --- Timers & Match End ---
   function startClockTimer() {
     if (state.clockInterval) clearInterval(state.clockInterval);
     state.clockInterval = setInterval(() => {
       if (!state.isGameActive || state.isPaused) return;
       const sec = Math.floor((Date.now() - state.gameStartMs) / 1000);
-      const mm = String(Math.floor(sec / 60)).padStart(2, "0");
-      const ss = String(sec % 60).padStart(2, "0");
-      $("east-match-time").textContent = `⏱ ${mm}:${ss}`;
+      const clock = `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+      $("east-match-time").textContent = `⏱ ${clock}`;
+      $("hud-match-clock").textContent = `MATCH TIME ${clock}`;
       $("east-move-count").textContent = `♟ Moves: ${state.totalMoves}`;
     }, 500);
   }
@@ -771,9 +753,13 @@
   }
 
   function renderTurnTimerText() {
+    const s = `${String(Math.max(0, state.turnSeconds)).padStart(2, "0")}s`;
     const el = $("east-turn-timer");
-    el.textContent = `${String(Math.max(0, state.turnSeconds)).padStart(2, "0")}s`;
+    el.textContent = s;
     el.classList.toggle("urgent", state.turnSeconds <= 5);
+    const mob = $("hud-top-timer");
+    mob.textContent = state.currentPlayer === effectiveName() ? `★ YOU ${s}` : `⏳ ${s}`;
+    mob.style.color = state.turnSeconds <= 5 ? "#dc2626" : "#059669";
   }
 
   function cleanupGameTimers() {
@@ -794,7 +780,6 @@
     openModal("modal-gameover");
   }
 
-  // --- Player Cards, HUD & Smart Computer Chat ---
   function renderPlayerCards() {
     const box = $("game-players-slots");
     box.innerHTML = state.players.map((p, idx) => {
@@ -820,9 +805,10 @@
     $("east-turn-badge").textContent = mine ? "★ YOUR TURN" : "● OPPONENT TURN";
     $("east-turn-badge").className = `turn-pill ${mine ? "mine" : "other"}`;
     $("east-turn-player").textContent = mine ? "You" : (state.currentPlayer || "-");
-    $("hud-turn-caption").textContent = mine ? "● YOUR TURN — Select a marble" : `⏳ ${state.currentPlayer}'s turn`;
+    $("hud-turn-caption").textContent = mine ? "● YOUR TURN — Tap a marble" : `⏳ ${state.currentPlayer}'s turn`;
     $("east-move-count").textContent = `♟ Moves: ${state.totalMoves}`;
     $("east-status-msg").textContent = mine ? "Select a marble to move" : "Waiting for move...";
+    renderTurnTimerText();
   }
 
   function appendChat(sender, text) {
@@ -840,14 +826,13 @@
     const human = effectiveName();
     const myGoal = countPiecesInTarget(state.board, state.players, human);
     const botGoal = countPiecesInTarget(state.board, state.players, state.players.find(isBot) || "Computer");
-
     if (msg.includes("hi") || msg.includes("hello") || msg.includes("hey")) return `Hi ${human}! Good luck in the match!`;
     if (msg.includes("gg")) return "GG! Playing sharp out there.";
     if (msg.includes("nice") || msg.includes("wow")) return "Thanks! Watch out for jump chains!";
     if (msg.includes("hmm")) return "Thinking through the next chain jump?";
-    if (msg.includes("help") || msg.includes("hint")) return "Look for stepping stones across the center hexagon — click HINT anytime!";
+    if (msg.includes("help") || msg.includes("hint")) return "Look for stepping stones across the center — tap HINT anytime!";
     if (msg.includes("score") || msg.includes("win")) return `Score right now — You: ${myGoal}/10, Computer: ${botGoal}/10.`;
-    return `Got it! (${myGoal}/10 vs ${botGoal}/10 — let's keep hopping!)`;
+    return `Got it! (${myGoal}/10 vs ${botGoal}/10 — keep hopping!)`;
   }
 
   function sendChatMessage(text) {
@@ -863,21 +848,34 @@
     }
   }
 
-  // --- Star Board Canvas Rendering & Animation ---
-  function cellToPixel(r, c, w, h) {
-    const pad = Math.min(w, h) * 0.08;
+  // --- HiDPI Star Board Rendering & Gentle Home Rotation ---
+  function prepareHiDpiCanvas(canvas, logicalW, logicalH) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (canvas.width !== logicalW * dpr || canvas.height !== logicalH * dpr) {
+      canvas.width = logicalW * dpr;
+      canvas.height = logicalH * dpr;
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w: logicalW, h: logicalH };
+  }
+
+  function cellToPixel(r, c, w, h, padPct = 0.08) {
+    const pad = Math.min(w, h) * padPct;
     const bw = w - pad * 2;
     const bh = h - pad * 2;
     const stepX = bw / (COLS - 1);
     const stepY = bh / (ROWS - 1);
     const cs = Math.min(stepX * 2, stepY * 1.15);
-    const cx = w / 2 + (c - CENTER_COL) * (cs * 0.5);
-    const cy = h / 2 + (r - 8) * (cs * 0.86);
-    return { x: cx, y: cy, r: cs * 0.37 };
+    return {
+      x: w / 2 + (c - CENTER_COL) * (cs * 0.5),
+      y: h / 2 + (r - 8) * (cs * 0.86),
+      r: cs * 0.37
+    };
   }
 
   function draw3DMarble(ctx, x, y, radius, col) {
-    const grad = ctx.createRadialGradient(x - radius * 0.3, y - radius * 0.35, radius * 0.15, x, y, radius);
+    const grad = ctx.createRadialGradient(x - radius * 0.3, y - radius * 0.35, radius * 0.14, x, y, radius);
     grad.addColorStop(0, col.light);
     grad.addColorStop(0.55, col.fill);
     grad.addColorStop(1, col.dark);
@@ -886,18 +884,23 @@
     ctx.fillStyle = grad;
     ctx.fill();
     ctx.strokeStyle = "rgba(10,37,64,0.28)";
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.1;
     ctx.stroke();
   }
 
-  function drawStarBoard(canvas, players, board, options = {}) {
-    const ctx = canvas.getContext("2d");
-    const w = canvas.width, h = canvas.height;
+  function drawStarBoard(canvas, logicalW, logicalH, players, board, options = {}) {
+    const { ctx, w, h } = prepareHiDpiCanvas(canvas, logicalW, logicalH);
     ctx.clearRect(0, 0, w, h);
 
-    // Target corner tint
+    if (options.rotateAngle) {
+      ctx.save();
+      ctx.translate(w / 2, h / 2);
+      ctx.rotate(options.rotateAngle);
+      ctx.translate(-w / 2, -h / 2);
+    }
+
     const human = effectiveName();
-    if (players.includes(human)) {
+    if (!options.preview && players.includes(human)) {
       const tc = targetCornerForPlayer(players, human);
       const pts = CORNER_CELLS[tc];
       const tips = [pts[0], pts[6], pts[9]].map(([r, c]) => cellToPixel(r, c, w, h));
@@ -919,16 +922,15 @@
     const hopSet = new Set((options.hops || []).map(([r, c]) => `${r},${c}`));
     const jumpMap = options.jumpsMap || new Map();
 
-    // Holes
     for (const [r, c] of ALL_CELLS) {
-      const p = cellToPixel(r, c, w, h);
+      const p = cellToPixel(r, c, w, h, options.preview ? 0.06 : 0.08);
       const key = `${r},${c}`;
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.r * 0.88, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(255,255,255,0.68)";
+      ctx.fillStyle = options.preview ? "rgba(219, 244, 255, 0.85)" : "rgba(255,255,255,0.68)";
       ctx.fill();
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
-      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.60)";
+      ctx.lineWidth = 1.25;
       ctx.stroke();
 
       if (hopSet.has(key)) {
@@ -939,17 +941,15 @@
       } else if (jumpMap.has(key)) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.r * 0.56, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(245, 158, 11, 0.78)";
+        ctx.fillStyle = "rgba(245, 158, 11, 0.82)";
         ctx.fill();
       }
     }
 
-    // Marbles
     for (const [r, c] of ALL_CELLS) {
       const owner = board[`${r},${c}`];
-      if (!owner) continue;
-      if (options.hideKey === `${r},${c}`) continue;
-      const p = cellToPixel(r, c, w, h);
+      if (!owner || options.hideKey === `${r},${c}`) continue;
+      const p = cellToPixel(r, c, w, h, options.preview ? 0.06 : 0.08);
       const col = PALETTE[Math.max(0, players.indexOf(owner)) % PALETTE.length];
       draw3DMarble(ctx, p.x, p.y, p.r, col);
 
@@ -965,20 +965,32 @@
     if (options.animPos && options.animCol) {
       draw3DMarble(ctx, options.animPos.x, options.animPos.y, options.animPos.r, options.animCol);
     }
+
+    if (options.rotateAngle) ctx.restore();
   }
 
-  function renderMenuPreview() {
-    const canvas = $("menu-star-canvas");
-    const previewPlayers = ["P1", "P2", "P3", "P4", "P5", "P6"];
-    const b = {};
-    CORNERS_BY_COUNT[6].forEach((cIdx, pIdx) => {
-      for (const [r, c] of CORNER_CELLS[cIdx]) b[`${r},${c}`] = previewPlayers[pIdx];
-    });
-    drawStarBoard(canvas, previewPlayers, b);
+  const PREVIEW_PLAYERS = ["P1", "P2", "P3", "P4", "P5", "P6"];
+  const PREVIEW_BOARD = {};
+  CORNERS_BY_COUNT[6].forEach((cIdx, pIdx) => {
+    for (const [r, c] of CORNER_CELLS[cIdx]) PREVIEW_BOARD[`${r},${c}`] = PREVIEW_PLAYERS[pIdx];
+  });
+
+  function startMenuRotation() {
+    function tick() {
+      if (state.activeView === "view-menu") {
+        state.menuAngle = (state.menuAngle + 0.004) % (Math.PI * 2);
+        drawStarBoard($("menu-star-canvas"), 380, 250, PREVIEW_PLAYERS, PREVIEW_BOARD, {
+          preview: true,
+          rotateAngle: state.menuAngle
+        });
+      }
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
   }
 
   function renderGameBoard() {
-    drawStarBoard($("game-board-canvas"), state.players, state.board, {
+    drawStarBoard($("game-board-canvas"), 660, 620, state.players, state.board, {
       selected: state.selectedCell,
       hops: state.hops,
       jumpsMap: state.jumpsMap
@@ -990,47 +1002,38 @@
     const col = PALETTE[Math.max(0, state.players.indexOf(player)) % PALETTE.length];
     const [endR, endC] = path[path.length - 1];
     const hideKey = `${endR},${endC}`;
-    let seg = 0;
-    let prog = 0;
+    let seg = 0, prog = 0;
 
     function step() {
-      const p0 = cellToPixel(path[seg][0], path[seg][1], canvas.width, canvas.height);
-      const p1 = cellToPixel(path[seg + 1][0], path[seg + 1][1], canvas.width, canvas.height);
+      const p0 = cellToPixel(path[seg][0], path[seg][1], 660, 620);
+      const p1 = cellToPixel(path[seg + 1][0], path[seg + 1][1], 660, 620);
       const x = p0.x + (p1.x - p0.x) * prog;
       const y = p0.y + (p1.y - p0.y) * prog - Math.sin(Math.PI * prog) * 14;
-      drawStarBoard(canvas, state.players, state.board, { hideKey, animPos: { x, y, r: p0.r }, animCol: col });
-
+      drawStarBoard(canvas, 660, 620, state.players, state.board, {
+        hideKey,
+        animPos: { x, y, r: p0.r },
+        animCol: col
+      });
       prog += 0.16;
-      if (prog >= 1) {
-        seg++;
-        prog = 0;
-      }
-      if (seg < path.length - 1) {
-        requestAnimationFrame(step);
-      } else {
-        renderGameBoard();
-        if (onDone) onDone();
-      }
+      if (prog >= 1) { seg++; prog = 0; }
+      if (seg < path.length - 1) requestAnimationFrame(step);
+      else { renderGameBoard(); if (onDone) onDone(); }
     }
     requestAnimationFrame(step);
   }
 
-  // --- Board Click Interaction ---
   $("game-board-canvas").addEventListener("click", (evt) => {
     if (!state.isGameActive || state.isPaused || state.currentPlayer !== effectiveName()) return;
     const canvas = evt.currentTarget;
     const rect = canvas.getBoundingClientRect();
-    const mx = (evt.clientX - rect.left) * (canvas.width / rect.width);
-    const my = (evt.clientY - rect.top) * (canvas.height / rect.height);
+    const mx = (evt.clientX - rect.left) * (660 / rect.width);
+    const my = (evt.clientY - rect.top) * (620 / rect.height);
 
     let bestCell = null, bestDist = 9999;
     for (const [r, c] of ALL_CELLS) {
-      const p = cellToPixel(r, c, canvas.width, canvas.height);
+      const p = cellToPixel(r, c, 660, 620);
       const d = Math.hypot(mx - p.x, my - p.y);
-      if (d < bestDist && d <= p.r * 1.35) {
-        bestDist = d;
-        bestCell = [r, c];
-      }
+      if (d < bestDist && d <= p.r * 1.45) { bestDist = d; bestCell = [r, c]; }
     }
     if (!bestCell) return;
     const [row, col] = bestCell;
@@ -1038,9 +1041,7 @@
 
     if (owner === effectiveName()) {
       if (state.selectedCell && state.selectedCell[0] === row && state.selectedCell[1] === col) {
-        state.selectedCell = null;
-        state.hops = [];
-        state.jumpsMap = new Map();
+        state.selectedCell = null; state.hops = []; state.jumpsMap = new Map();
       } else {
         state.selectedCell = [row, col];
         state.hops = getValidHops(state.board, row, col);
@@ -1053,25 +1054,17 @@
 
     if (!state.selectedCell) return;
     const [fr, fc] = state.selectedCell;
-    const destKey = `${row},${col}`;
     const isHop = state.hops.some(([hr, hc]) => hr === row && hc === col);
-    const jumpPath = state.jumpsMap.get(destKey);
-
+    const jumpPath = state.jumpsMap.get(`${row},${col}`);
     if (isHop || jumpPath) {
-      state.selectedCell = null;
-      state.hops = [];
-      state.jumpsMap = new Map();
-      if (state.isAiMode) {
-        executeLocalMove(effectiveName(), fr, fc, row, col, jumpPath || [[fr, fc], [row, col]]);
-      } else {
-        sendWs("MOVE", state.currentRoomId, fr, fc, row, col);
-      }
+      state.selectedCell = null; state.hops = []; state.jumpsMap = new Map();
+      if (state.isAiMode) executeLocalMove(effectiveName(), fr, fc, row, col, jumpPath || [[fr, fc], [row, col]]);
+      else sendWs("MOVE", state.currentRoomId, fr, fc, row, col);
     } else {
       Sound.invalid();
     }
   });
 
-  // --- Wire UI Controls ---
   function setAuthMsg(txt, type = "err") {
     const el = $("auth-status-msg");
     el.textContent = txt || "";
@@ -1085,9 +1078,16 @@
     $("btn-submit-reg").textContent = "✨ CREATE ID";
   }
 
+  function updateSetupHints() {
+    const bots = state.aiPlayersCount - 1;
+    $("ai-players-hint").textContent = `1 Human vs ${bots} Computer${bots > 1 ? "s" : ""} (${state.aiPlayersCount} Players)`;
+    const diffDesc = { EASY: "Relaxed AI opponents", MEDIUM: "Balanced strategic jumps", HARD: "Aggressive greedy jumps" };
+    $("ai-diff-hint").textContent = diffDesc[state.aiDifficulty] || "";
+  }
+
   function init() {
     refreshAccountHeader();
-    renderMenuPreview();
+    startMenuRotation();
     connectWebSocket();
 
     const savedUser = localStorage.getItem("cc_last_user");
@@ -1117,7 +1117,6 @@
       $("form-register").classList.add("hidden");
       setAuthMsg("");
     };
-
     $("tab-register").onclick = () => {
       $("tab-register").className = "tab-pill active-green";
       $("tab-login").className = "tab-pill";
@@ -1125,12 +1124,10 @@
       $("form-login").classList.add("hidden");
       setAuthMsg("");
     };
-
     $("login-show-pass").onchange = (e) => { $("login-pass").type = e.target.checked ? "text" : "password"; };
     $("reg-show-pass").onchange = (e) => {
       const t = e.target.checked ? "text" : "password";
-      $("reg-pass").type = t;
-      $("reg-confirm").type = t;
+      $("reg-pass").type = t; $("reg-confirm").type = t;
     };
 
     document.querySelectorAll(".dp-choice").forEach((btn) => {
@@ -1144,11 +1141,9 @@
 
     $("form-login").onsubmit = (e) => {
       e.preventDefault();
-      const u = $("login-user").value.trim();
-      const p = $("login-pass").value;
+      const u = $("login-user").value.trim(), p = $("login-pass").value;
       if (!u || !p) { setAuthMsg("Username and password are required."); return; }
-      $("btn-submit-login").disabled = true;
-      $("btn-submit-login").textContent = "CONNECTING...";
+      $("btn-submit-login").disabled = true; $("btn-submit-login").textContent = "CONNECTING...";
       setAuthMsg("Connecting...", "info");
       state.pendingAuthIntent = { user: u, pass: p, isGuest: false };
       connectWebSocket(() => sendWs("LOGIN", u, p));
@@ -1156,14 +1151,11 @@
 
     $("form-register").onsubmit = (e) => {
       e.preventDefault();
-      const u = $("reg-user").value.trim();
-      const p = $("reg-pass").value;
-      const c = $("reg-confirm").value;
+      const u = $("reg-user").value.trim(), p = $("reg-pass").value, c = $("reg-confirm").value;
       if (!/^[A-Za-z0-9_]{3,20}$/.test(u)) { setAuthMsg("Username must be 3-20 letters, digits, or _."); return; }
       if (p.length < 4 || p.includes("|")) { setAuthMsg("Password must be min 4 characters (no '|')."); return; }
       if (p !== c) { setAuthMsg("Passwords do not match."); return; }
-      $("btn-submit-reg").disabled = true;
-      $("btn-submit-reg").textContent = "CREATING ID...";
+      $("btn-submit-reg").disabled = true; $("btn-submit-reg").textContent = "CREATING ID...";
       setAuthMsg("Creating ID...", "info");
       state.pendingAuthIntent = { user: u, pass: p, isGuest: false };
       connectWebSocket(() => sendWs("REGISTER", u, p));
@@ -1172,9 +1164,11 @@
     $("btn-continue-guest").onclick = closeModals;
     $("btn-logout").onclick = () => { sendWs("LOGOUT"); closeModals(); };
 
-    // Navigation buttons
-    $("btn-go-ai").onclick = () => showView("view-ai-setup");
-    $("btn-ai-back").onclick = () => showView("view-menu");
+    // Desktop-matching Menu -> Mode -> Setup / Lobby flow
+    $("btn-play-now").onclick = () => showView("view-play-menu");
+    $("btn-mode-back").onclick = () => showView("view-menu");
+    $("btn-go-ai").onclick = () => { updateSetupHints(); showView("view-ai-setup"); };
+    $("btn-ai-back").onclick = () => showView("view-play-menu");
     $("btn-start-ai").onclick = startAiGame;
 
     $("btn-go-online").onclick = () => {
@@ -1184,7 +1178,7 @@
         showView("view-lobby");
       });
     };
-    $("btn-lobby-back").onclick = () => showView("view-menu");
+    $("btn-lobby-back").onclick = () => showView("view-play-menu");
     $("btn-refresh-rooms").onclick = () => sendWs("LIST_ROOMS");
     $("btn-create-room").onclick = () => {
       const name = $("create-room-name").value.trim() || `${effectiveName()}'s Room`;
@@ -1203,17 +1197,18 @@
     $("btn-start-online").onclick = () => sendWs("START_ROOM", state.currentRoomId);
     $("btn-leave-room").onclick = () => sendWs("LEAVE_ROOM", state.currentRoomId);
 
-    // Option pills
     document.querySelectorAll("#ai-player-pills .choice-pill").forEach((b) => {
       b.onclick = () => {
         state.aiPlayersCount = Number(b.dataset.val);
         document.querySelectorAll("#ai-player-pills .choice-pill").forEach((x) => x.classList.toggle("active", x === b));
+        updateSetupHints();
       };
     });
     document.querySelectorAll("#ai-diff-pills .choice-pill").forEach((b) => {
       b.onclick = () => {
         state.aiDifficulty = b.dataset.val;
         document.querySelectorAll("#ai-diff-pills .choice-pill").forEach((x) => x.classList.toggle("active", x === b));
+        updateSetupHints();
       };
     });
     document.querySelectorAll("#online-player-pills .choice-pill").forEach((b) => {
@@ -1223,7 +1218,6 @@
       };
     });
 
-    // Leaderboard, Settings, Rules
     const openLb = () => {
       refreshLeaderboardModal();
       openModal("modal-leaderboard");
@@ -1233,7 +1227,8 @@
       });
     };
     $("btn-top-leaderboard").onclick = openLb;
-    $("btn-go-lb").onclick = openLb;
+    $("btn-mode-lb").onclick = openLb;
+    $("btn-lobby-lb").onclick = openLb;
     $("btn-profile-lb").onclick = openLb;
     $("btn-lb-refresh").onclick = () => {
       sendWs("LEADERBOARD");
@@ -1247,7 +1242,8 @@
       $("set-vol-val").textContent = `${Sound.vol}%`;
       openModal("modal-settings");
     };
-    $("btn-top-settings").onclick = openSettings;
+    $("btn-go-settings").onclick = openSettings;
+    $("btn-conn-status").onclick = () => connectWebSocket();
     $("btn-pause-settings").onclick = openSettings;
     $("set-vol").oninput = (e) => { $("set-vol-val").textContent = `${e.target.value}%`; };
     $("btn-test-sfx").onclick = () => Sound.test(Number($("set-vol").value));
@@ -1255,10 +1251,8 @@
       Sound.configure($("set-sfx").checked, $("set-ambience").checked, Number($("set-vol").value));
       closeModals();
     };
-
     $("btn-go-rules").onclick = () => openModal("modal-rules");
 
-    // In-game actions
     $("btn-hint").onclick = () => {
       if (!state.isGameActive || state.currentPlayer !== effectiveName()) return;
       const best = findBestAiMove(effectiveName(), "HARD");
@@ -1277,9 +1271,7 @@
         state.isPaused = true;
         state.pauseStartMs = Date.now();
         openModal("modal-pause");
-      } else {
-        openSettings();
-      }
+      } else openSettings();
     };
     $("btn-resume-game").onclick = () => {
       if (state.isPaused) {
@@ -1293,11 +1285,8 @@
       cleanupGameTimers();
       state.isGameActive = false;
       closeModals();
-      if (!state.isAiMode && state.currentRoomId) {
-        sendWs("LEAVE_ROOM", state.currentRoomId);
-      } else {
-        showView("view-menu");
-      }
+      if (!state.isAiMode && state.currentRoomId) sendWs("LEAVE_ROOM", state.currentRoomId);
+      else showView("view-menu");
     };
     $("btn-exit-game").onclick = exitToMenu;
     $("btn-pause-exit").onclick = exitToMenu;
@@ -1308,21 +1297,10 @@
       else showView("view-lobby");
     };
 
-    // Chat
-    document.querySelectorAll(".emote-chip").forEach((b) => {
-      b.onclick = () => sendChatMessage(b.dataset.msg);
-    });
-    $("btn-chat-send").onclick = () => {
-      sendChatMessage($("chat-input").value);
-      $("chat-input").value = "";
-    };
-    $("chat-input").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); $("btn-chat-send").click(); }
-    });
-
-    document.querySelectorAll("[data-close]").forEach((btn) => {
-      btn.onclick = closeModals;
-    });
+    document.querySelectorAll(".emote-chip").forEach((b) => { b.onclick = () => sendChatMessage(b.dataset.msg); });
+    $("btn-chat-send").onclick = () => { sendChatMessage($("chat-input").value); $("chat-input").value = ""; };
+    $("chat-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("btn-chat-send").click(); } });
+    document.querySelectorAll("[data-close]").forEach((btn) => { btn.onclick = closeModals; });
   }
 
   window.addEventListener("DOMContentLoaded", init);
