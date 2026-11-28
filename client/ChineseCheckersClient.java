@@ -6099,8 +6099,11 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         // Player ID row
         JPanel idRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 0));
         idRow.setOpaque(false);
-        String displayId = (myUsername != null && !myUsername.isBlank()) ? "@" + myUsername : "@" + currentGuestId;
-        JLabel idLbl = new JLabel("Your Player ID: " + displayId);
+        boolean hasAccount = (myUsername != null && !myUsername.isBlank());
+        String displayId = hasAccount ? "@" + myUsername : (currentGuestId != null ? currentGuestId : "Guest");
+        JLabel idLbl = new JLabel(hasAccount
+                ? ("Your Player ID: " + displayId)
+                : ("Guest ID: " + displayId + "  •  Guest Mode"));
         idLbl.setFont(new Font("SansSerif", Font.BOLD, 13));
         idLbl.setForeground(TEXT);
         idRow.add(idLbl);
@@ -6108,20 +6111,21 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
         card.add(Box.createVerticalStrut(14));
 
-        // Buttons
+        // Buttons: During an active game as a guest, show Guest Mode status without Login/Register prompts
         JPanel btnRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 0));
         btnRow.setOpaque(false);
 
-        JButton switchIdBtn = createGameButton("👤   LOGIN / CREATE ID", SECONDARY_BTN, SECONDARY_BTN_HOVER, 200, 40);
-        switchIdBtn.addActionListener(e -> {
-            dialog.dispose();
-            showIdLoginDialog();
-        });
+        if (!isGameActive || hasAccount) {
+            JButton switchIdBtn = createGameButton("👤   LOGIN / CREATE ID", SECONDARY_BTN, SECONDARY_BTN_HOVER, 200, 40);
+            switchIdBtn.addActionListener(e -> {
+                dialog.dispose();
+                showIdLoginDialog();
+            });
+            btnRow.add(switchIdBtn);
+        }
 
         JButton doneBtn = createGameButton("✓   DONE", CANDY_CYAN, CYAN_HOVER, 130, 40);
         doneBtn.addActionListener(e -> dialog.dispose());
-
-        btnRow.add(switchIdBtn);
         btnRow.add(doneBtn);
         card.add(btnRow);
 

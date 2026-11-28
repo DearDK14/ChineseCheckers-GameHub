@@ -301,10 +301,10 @@
       </div>
 
       <div id="auth-profile-view" class="hidden">
-        <h2 class="card-title">PLAYER ID CARD</h2>
+        <h2 id="profile-card-title" class="card-title">PLAYER ID CARD</h2>
         <div id="profile-avatar-big" class="profile-avatar-big"></div>
         <div id="profile-username" class="profile-username">@player</div>
-        <div class="profile-verified">● Verified Player ID</div>
+        <div id="profile-verified-badge" class="profile-verified">● Verified Player ID</div>
 
         <div id="profile-stats-box" class="stats-summary-box"></div>
 
@@ -314,8 +314,10 @@
         </div>
 
         <div class="btn-stack">
+          <button id="btn-open-login-form" type="button" class="btn btn-azure full hidden">🔑 LOG IN / CREATE ID</button>
           <button id="btn-profile-lb" type="button" class="btn btn-gold full">🏆 LEADERBOARD</button>
           <button id="btn-logout" type="button" class="btn btn-red full">🚪 LOG OUT / SWITCH ID</button>
+          <button id="btn-profile-done" type="button" class="btn btn-cyan full">✓ DONE</button>
         </div>
       </div>
     </div>

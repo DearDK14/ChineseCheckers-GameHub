@@ -235,6 +235,7 @@
     state.activeView = viewId;
     document.querySelectorAll(".view").forEach((el) => el.classList.remove("active"));
     $(viewId).classList.add("active");
+    refreshAccountHeader();
     if (viewId === "view-game") renderGameBoard();
   }
 
@@ -258,6 +259,9 @@
     const nameTag = $("topbar-name-tag");
     if (state.username) {
       nameTag.textContent = "@" + state.username;
+      nameTag.classList.remove("hidden");
+    } else if (state.isGameActive || state.activeView === "view-lobby" || state.activeView === "view-room" || state.activeView === "view-game") {
+      nameTag.textContent = state.guestId + " (Guest Mode)";
       nameTag.classList.remove("hidden");
     } else {
       nameTag.classList.add("hidden");
@@ -1094,21 +1098,40 @@
     if (savedUser) $("login-user").value = savedUser;
 
     $("btn-account").onclick = () => {
+      $("auth-guest-view").classList.add("hidden");
+      $("auth-profile-view").classList.remove("hidden");
+      $("profile-avatar-big").innerHTML = avatarSvg(state.avatarDp);
+      $("profile-stats-box").innerHTML = statsSummaryHtml();
+
       if (state.username) {
-        $("auth-guest-view").classList.add("hidden");
-        $("auth-profile-view").classList.remove("hidden");
-        $("profile-avatar-big").innerHTML = avatarSvg(state.avatarDp);
+        $("profile-card-title").textContent = "PLAYER ID CARD";
         $("profile-username").textContent = "@" + state.username;
-        $("profile-stats-box").innerHTML = statsSummaryHtml();
+        $("profile-verified-badge").textContent = "● Verified Player ID";
+        $("btn-open-login-form").classList.add("hidden");
+        $("btn-logout").classList.remove("hidden");
         sendWs("GET_STATS");
       } else {
-        $("auth-profile-view").classList.add("hidden");
-        $("auth-guest-view").classList.remove("hidden");
-        $("auth-guest-subtitle").textContent = `Current: ${state.guestId} (Guest Mode)`;
-        setAuthMsg("");
+        $("profile-card-title").textContent = "GUEST PROFILE";
+        $("profile-username").textContent = state.guestId;
+        $("profile-verified-badge").textContent = "● Guest ID Mode";
+        $("btn-logout").classList.add("hidden");
+        // While actively playing as guest, show Guest ID Mode only (no Login/Register prompts mid-game)
+        if (state.isGameActive) {
+          $("btn-open-login-form").classList.add("hidden");
+        } else {
+          $("btn-open-login-form").classList.remove("hidden");
+        }
       }
       openModal("modal-auth");
     };
+
+    $("btn-open-login-form").onclick = () => {
+      $("auth-profile-view").classList.add("hidden");
+      $("auth-guest-view").classList.remove("hidden");
+      $("auth-guest-subtitle").textContent = `Current: ${state.guestId} (Guest Mode)`;
+      setAuthMsg("");
+    };
+    $("btn-profile-done").onclick = closeModals;
 
     $("tab-login").onclick = () => {
       $("tab-login").className = "tab-pill active-azure";
