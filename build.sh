@@ -20,7 +20,7 @@ echo "Packaging server.jar..."
 cat > out/server-manifest.txt <<EOF
 Main-Class: server.GameServer
 EOF
-jar cfm dist/gamehub-server.jar out/server-manifest.txt -C out server -C out network -C out model
+jar cfm dist/gamehub-server.jar out/server-manifest.txt -C out server -C out network -C out model -C . web
 
 echo "Packaging client.jar..."
 cat > out/client-manifest.txt <<EOF

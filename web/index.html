@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chinese Checkers • Natural Water Edition</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="ocean-bg">
+    <div class="ocean-waves"></div>
+
+    <!-- Top Navigation Bar -->
+    <header class="topbar">
+      <button id="btn-account" class="account-pill" title="Player ID, Avatar DP & Stats">
+        <span id="topbar-avatar" class="avatar-slot"></span>
+        <span class="account-meta">
+          <strong id="topbar-username">Guest</strong>
+          <small id="topbar-sub">Click for ID &amp; DP</small>
+        </span>
+      </button>
+
+      <div class="topbar-actions">
+        <span id="conn-badge" class="conn-badge offline">● Connecting...</span>
+        <button id="btn-top-leaderboard" class="icon-pill" title="Leaderboard">🏆 Leaderboard</button>
+        <button id="btn-top-settings" class="icon-pill" title="Sound &amp; Settings">⚙️ Settings</button>
+      </div>
+    </header>
+
+    <!-- Main View Container -->
+    <main class="stage">
+
+      <!-- 1. MAIN MENU -->
+      <section id="view-menu" class="view active">
+        <div class="water-card menu-card">
+          <div class="hero-title">CHINESE CHECKERS</div>
+          <div class="hero-sub">★ JUMP • PLAN • CONQUER ★</div>
+
+          <canvas id="menu-star-canvas" width="320" height="230" class="menu-board-preview"></canvas>
+
+          <div class="btn-stack">
+            <button id="btn-go-ai" class="btn btn-azure btn-lg">🤖 &nbsp; PLAY VS COMPUTER</button>
+            <button id="btn-go-online" class="btn btn-teal btn-lg">🌐 &nbsp; PLAY WITH FRIENDS (ONLINE)</button>
+            <div class="btn-row-2">
+              <button id="btn-go-rules" class="btn btn-gold">📖 &nbsp; HOW TO PLAY</button>
+              <button id="btn-go-lb" class="btn btn-white">🏆 &nbsp; LEADERBOARD</button>
+            </div>
+          </div>
+          <p class="footer-note">Play directly in your browser • Same rooms &amp; leaderboard as Desktop Edition</p>
+        </div>
+      </section>
+
+      <!-- 2. VS COMPUTER SETUP -->
+      <section id="view-ai-setup" class="view">
+        <div class="water-card setup-card">
+          <h2 class="card-title">VS COMPUTER</h2>
+          <p class="card-sub">Choose opponents and AI strength</p>
+
+          <div class="form-group">
+            <label>Total Players (2 to 6):</label>
+            <div id="ai-player-pills" class="pill-group">
+              <button class="choice-pill active" data-val="2">2</button>
+              <button class="choice-pill" data-val="3">3</button>
+              <button class="choice-pill" data-val="4">4</button>
+              <button class="choice-pill" data-val="5">5</button>
+              <button class="choice-pill" data-val="6">6</button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>Difficulty Level:</label>
+            <div id="ai-diff-pills" class="pill-group">
+              <button class="choice-pill" data-val="EASY">EASY</button>
+              <button class="choice-pill active" data-val="MEDIUM">MEDIUM</button>
+              <button class="choice-pill" data-val="HARD">HARD</button>
+            </div>
+          </div>
+
+          <div class="btn-stack">
+            <button id="btn-start-ai" class="btn btn-green btn-lg">▶ &nbsp; START MATCH</button>
+            <button id="btn-ai-back" class="btn btn-white">← &nbsp; BACK TO MENU</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. ONLINE LOBBY -->
+      <section id="view-lobby" class="view">
+        <div class="water-card lobby-card">
+          <div class="lobby-header">
+            <div>
+              <h2 class="card-title left">ONLINE LOBBY</h2>
+              <p class="card-sub left">Create a match or join a friend's Room Code</p>
+            </div>
+            <button id="btn-lobby-back" class="btn btn-white btn-sm">← Main Menu</button>
+          </div>
+
+          <div class="lobby-grid">
+            <!-- Create Room -->
+            <div class="sub-card">
+              <h3>🏠 Create Room</h3>
+              <label class="field-label" for="create-room-name">Room Name</label>
+              <input id="create-room-name" type="text" maxlength="24" class="water-input" placeholder="e.g. Friday Match" />
+              <label class="field-label">Players (2 to 6)</label>
+              <div id="online-player-pills" class="pill-group compact">
+                <button class="choice-pill active" data-val="2">2</button>
+                <button class="choice-pill" data-val="3">3</button>
+                <button class="choice-pill" data-val="4">4</button>
+                <button class="choice-pill" data-val="5">5</button>
+                <button class="choice-pill" data-val="6">6</button>
+              </div>
+              <button id="btn-create-room" class="btn btn-azure full">✨ &nbsp; CREATE ROOM</button>
+            </div>
+
+            <!-- Join Room -->
+            <div class="sub-card">
+              <div class="sub-card-head">
+                <h3>🔑 Join Room</h3>
+                <button id="btn-refresh-rooms" class="btn btn-white btn-xs">🔄 Refresh</button>
+              </div>
+              <div class="join-code-row">
+                <input id="join-room-code" type="text" maxlength="16" class="water-input" placeholder="Enter Room Code..." />
+                <button id="btn-join-code" class="btn btn-coral">JOIN</button>
+              </div>
+              <div class="field-label">Open Rooms</div>
+              <div id="open-rooms-list" class="rooms-list">
+                <div class="empty-msg">Loading open rooms...</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. WAITING ROOM -->
+      <section id="view-room" class="view">
+        <div class="water-card room-card">
+          <div class="room-top">
+            <div>
+              <h2 id="room-title" class="card-title left">Room</h2>
+              <div class="room-code-wrap">
+                <span>Room Code:</span>
+                <strong id="room-code-display" class="code-badge">------</strong>
+                <button id="btn-copy-code" class="btn btn-white btn-xs">📋 Copy</button>
+              </div>
+            </div>
+            <div class="room-capacity" id="room-capacity">Players: 1 / 2</div>
+          </div>
+
+          <div id="room-players-list" class="room-players"></div>
+
+          <div class="room-footer">
+            <span id="room-wait-status" class="wait-msg">Waiting for friends to join...</span>
+            <div class="room-btns">
+              <button id="btn-start-online" class="btn btn-green">▶ &nbsp; PLAY GAME</button>
+              <button id="btn-leave-room" class="btn btn-red">← &nbsp; LEAVE ROOM</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. ACTIVE GAME SCREEN -->
+      <section id="view-game" class="view game-view">
+        <div class="game-layout">
+          <!-- West: Player Cards -->
+          <aside class="game-sidebar-left water-card">
+            <div class="panel-hdr">👥 PLAYERS</div>
+            <div id="game-players-slots" class="players-slots"></div>
+          </aside>
+
+          <!-- Center: Star Board Canvas -->
+          <div class="board-stage">
+            <div id="hud-mode-pill" class="hud-top-pill">MATCH</div>
+            <canvas id="game-board-canvas" width="660" height="620"></canvas>
+            <div id="hud-turn-caption" class="hud-turn-caption">● YOUR TURN</div>
+          </div>
+
+          <!-- East: Turn Timer, Stats, Quick Chat -->
+          <aside class="game-sidebar-right">
+            <div class="water-card side-mini-card">
+              <div id="east-turn-badge" class="turn-pill mine">★ YOUR TURN</div>
+              <div id="east-turn-player" class="turn-player-name">You</div>
+              <div id="east-turn-timer" class="turn-timer">30s</div>
+              <div class="mini-sub">Auto-plays on 00s</div>
+            </div>
+
+            <div class="water-card side-mini-card">
+              <div class="panel-hdr">📊 MATCH STATS</div>
+              <div id="east-match-time" class="stat-line">⏱ 00:00</div>
+              <div id="east-move-count" class="stat-line">♟ Moves: 0</div>
+              <div id="east-status-msg" class="mini-hint">Select a marble to move</div>
+            </div>
+
+            <div class="water-card side-mini-card chat-card">
+              <div class="panel-hdr">💬 QUICK CHAT</div>
+              <div id="chat-history" class="chat-history"></div>
+              <div class="emote-row">
+                <button class="emote-chip" data-msg="GG!">GG!</button>
+                <button class="emote-chip" data-msg="Nice!">Nice!</button>
+                <button class="emote-chip" data-msg="Wow!">Wow!</button>
+                <button class="emote-chip" data-msg="Hmm">Hmm</button>
+                <button class="emote-chip" data-msg="Hi!">Hi!</button>
+              </div>
+              <div class="chat-input-row">
+                <input id="chat-input" type="text" maxlength="120" class="water-input sm" placeholder="Message..." />
+                <button id="btn-chat-send" class="btn btn-teal btn-xs">Send</button>
+              </div>
+            </div>
+
+            <div class="game-controls">
+              <button id="btn-hint" class="btn btn-gold btn-sm">💡 HINT</button>
+              <button id="btn-pause" class="btn btn-azure btn-sm">⏸ PAUSE</button>
+              <button id="btn-exit-game" class="btn btn-red btn-sm">🚪 EXIT</button>
+            </div>
+          </aside>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODALS -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <!-- Auth / Player ID Modal -->
+    <div id="modal-auth" class="water-card modal-box hidden">
+      <button class="modal-close" data-close="modal-auth">✕</button>
+      <div id="auth-guest-view">
+        <h2 class="card-title">PLAYER ID &amp; ACCOUNT</h2>
+        <p id="auth-guest-subtitle" class="card-sub">Playing as Guest</p>
+
+        <div class="tab-row">
+          <button id="tab-login" class="tab-pill active-azure">🔑 LOG IN</button>
+          <button id="tab-register" class="tab-pill">✨ CREATE ID</button>
+        </div>
+
+        <form id="form-login" class="auth-form">
+          <label class="field-label">Username (3-20: A-Z, 0-9, _)</label>
+          <input id="login-user" type="text" class="water-input" autocomplete="username" />
+          <label class="field-label">Password (min 4 characters)</label>
+          <input id="login-pass" type="password" class="water-input" autocomplete="current-password" />
+          <label class="check-row"><input id="login-show-pass" type="checkbox" /> Show Password</label>
+          <button id="btn-submit-login" type="submit" class="btn btn-azure full">🔑 LOG IN</button>
+        </form>
+
+        <form id="form-register" class="auth-form hidden">
+          <label class="field-label">Username (3-20: A-Z, 0-9, _)</label>
+          <input id="reg-user" type="text" class="water-input" autocomplete="username" />
+          <label class="field-label">Password (min 4 chars, no '|')</label>
+          <input id="reg-pass" type="password" class="water-input" autocomplete="new-password" />
+          <label class="field-label">Confirm Password</label>
+          <input id="reg-confirm" type="password" class="water-input" autocomplete="new-password" />
+          <label class="check-row"><input id="reg-show-pass" type="checkbox" /> Show Password</label>
+          <div class="avatar-picker-row">
+            <span class="field-label inline">Avatar DP:</span>
+            <button type="button" class="dp-choice active" data-dp="BOY"><span class="dp-mini" data-dp-icon="BOY"></span> Boy DP</button>
+            <button type="button" class="dp-choice" data-dp="LADY"><span class="dp-mini" data-dp-icon="LADY"></span> Lady DP</button>
+          </div>
+          <button id="btn-submit-reg" type="submit" class="btn btn-green full">✨ CREATE ID</button>
+        </form>
+
+        <div id="auth-status-msg" class="status-msg"></div>
+        <button id="btn-continue-guest" type="button" class="btn btn-white full">🎮 CONTINUE AS GUEST</button>
+      </div>
+
+      <div id="auth-profile-view" class="hidden">
+        <h2 class="card-title">PLAYER ID CARD</h2>
+        <div id="profile-avatar-big" class="profile-avatar-big"></div>
+        <div id="profile-username" class="profile-username">@player</div>
+        <div class="profile-verified">● Verified Player ID</div>
+
+        <div id="profile-stats-box" class="stats-summary-box"></div>
+
+        <div class="avatar-picker-row center">
+          <button type="button" class="dp-choice" data-dp="BOY"><span class="dp-mini" data-dp-icon="BOY"></span> Boy DP</button>
+          <button type="button" class="dp-choice" data-dp="LADY"><span class="dp-mini" data-dp-icon="LADY"></span> Lady DP</button>
+        </div>
+
+        <div class="btn-stack">
+          <button id="btn-profile-lb" type="button" class="btn btn-gold full">🏆 LEADERBOARD</button>
+          <button id="btn-logout" type="button" class="btn btn-red full">🚪 LOG OUT / SWITCH ID</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Leaderboard Modal -->
+    <div id="modal-leaderboard" class="water-card modal-box hidden">
+      <button class="modal-close" data-close="modal-leaderboard">✕</button>
+      <h2 class="card-title">🏆 PLAYERS LEADERBOARD</h2>
+      <div id="lb-my-stats" class="stats-summary-box"></div>
+      <div id="lb-rows" class="lb-rows"></div>
+      <div class="btn-row-2">
+        <button id="btn-lb-refresh" class="btn btn-azure">🔄 REFRESH</button>
+        <button class="btn btn-teal" data-close="modal-leaderboard">✕ CLOSE</button>
+      </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="modal-settings" class="water-card modal-box hidden">
+      <button class="modal-close" data-close="modal-settings">✕</button>
+      <h2 class="card-title">⚙ SETTINGS &amp; AUDIO</h2>
+      <div class="sub-card">
+        <label class="check-row"><input id="set-sfx" type="checkbox" checked /> Sound Effects (Move Chimes)</label>
+        <label class="check-row"><input id="set-ambience" type="checkbox" /> Background Water Ambience</label>
+        <div class="vol-row">
+          <span>Volume:</span>
+          <input id="set-vol" type="range" min="0" max="100" value="80" />
+          <strong id="set-vol-val">80%</strong>
+          <button id="btn-test-sfx" type="button" class="btn btn-teal btn-xs">▶ Test</button>
+        </div>
+      </div>
+      <button id="btn-save-settings" class="btn btn-green full">💾 SAVE SETTINGS</button>
+    </div>
+
+    <!-- How to Play Modal -->
+    <div id="modal-rules" class="water-card modal-box hidden">
+      <button class="modal-close" data-close="modal-rules">✕</button>
+      <h2 class="card-title">📖 HOW TO PLAY</h2>
+      <div class="rules-list">
+        <p><strong>1. Goal:</strong> Move all 10 of your colored marbles across the 121-hole star board into the opposite triangle corner.</p>
+        <p><strong>2. Single Hop:</strong> Move one marble into any adjacent empty hole (highlighted in green).</p>
+        <p><strong>3. Single-Turn Multi-Jumps:</strong> Hop over any adjacent marble (yours or opponent's) into an empty hole beyond it. Click any reachable multi-jump chain destination (gold) to complete the entire jump path in one turn!</p>
+        <p><strong>4. Turn Timer:</strong> Each turn lasts 30 seconds before an automatic move is played.</p>
+      </div>
+      <button class="btn btn-azure full" data-close="modal-rules">Got It!</button>
+    </div>
+
+    <!-- Game Over / Pause Modal -->
+    <div id="modal-gameover" class="water-card modal-box hidden">
+      <h2 id="go-title" class="card-title">VICTORY!</h2>
+      <p id="go-subtitle" class="card-sub">All 10 pieces reached the target!</p>
+      <div id="go-stats" class="stats-summary-box"></div>
+      <div class="btn-row-2">
+        <button id="btn-go-again" class="btn btn-green">🔄 PLAY AGAIN</button>
+        <button id="btn-go-menu" class="btn btn-azure">🏠 MAIN MENU</button>
+      </div>
+    </div>
+
+    <div id="modal-pause" class="water-card modal-box hidden">
+      <h2 class="card-title">⏸ GAME PAUSED</h2>
+      <p class="card-sub">Timer is paused while you take a break.</p>
+      <div class="btn-stack">
+        <button id="btn-resume-game" class="btn btn-green full">▶ RESUME MATCH</button>
+        <button id="btn-pause-settings" class="btn btn-teal full">⚙ AUDIO SETTINGS</button>
+        <button id="btn-pause-exit" class="btn btn-red full">🚪 EXIT TO MENU</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

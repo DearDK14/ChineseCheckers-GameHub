@@ -11,7 +11,7 @@ if not exist out mkdir out
 if not exist dist mkdir dist
 
 echo Compiling Java sources...
-javac -d out server\*.java server\authentication\*.java server\lobby\*.java server\rooms\*.java server\games\*.java server\games\chinesecheckers\*.java server\stats\*.java network\*.java model\*.java client\*.java tests\*.java
+javac -d out server\*.java server\authentication\*.java server\lobby\*.java server\rooms\*.java server\games\*.java server\games\chinesecheckers\*.java server\stats\*.java server\web\*.java network\*.java model\*.java client\*.java tests\*.java
 if errorlevel 1 (
     echo Compilation failed!
     exit /b 1
@@ -32,8 +32,9 @@ echo Packaging server.jar...
 xcopy /s /e /q /y out\server out\staging\server\ >nul 2>&1
 xcopy /s /e /q /y out\network out\staging\network\ >nul 2>&1
 xcopy /s /e /q /y out\model out\staging\model\ >nul 2>&1
+xcopy /s /e /q /y web out\staging\web\ >nul 2>&1
 echo Main-Class: server.GameServer> out\staging\server-manifest.txt
-jar cfm dist\gamehub-server.jar out\staging\server-manifest.txt -C out\staging server -C out\staging network -C out\staging model
+jar cfm dist\gamehub-server.jar out\staging\server-manifest.txt -C out\staging server -C out\staging network -C out\staging model -C out\staging web
 
 echo Packaging client.jar...
 xcopy /s /e /q /y out\client out\staging\client\ >nul 2>&1

@@ -4,6 +4,7 @@ import network.GameClient;
 import network.ServerListener;
 import server.GameServer;
 import server.ServerManager;
+import server.web.WebGatewayServer;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -11,12 +12,18 @@ import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -414,6 +421,69 @@ public class ProtocolIntegrationTest {
             else System.setProperty("gamehub.port", prevPort);
             if (prevDir == null) System.clearProperty("gamehub.dataDir");
             else System.setProperty("gamehub.dataDir", prevDir);
+        }
+    }
+
+    public void testWebGatewayHttpAndWebSocketFlow() throws Exception {
+        ServerManager manager = new ServerManager();
+        WebGatewayServer webServer = new WebGatewayServer(0, manager, Path.of("web"));
+        webServer.startAsync();
+
+        int webPort = 0;
+        for (int i = 0; i < 60; i++) {
+            webPort = webServer.getBoundPort();
+            if (webPort > 0) break;
+            Thread.sleep(30);
+        }
+        assertTrue("WebGatewayServer should bind ephemeral port", webPort > 0);
+
+        HttpClient http = HttpClient.newHttpClient();
+        try {
+            HttpResponse<String> indexRes = http.send(
+                    HttpRequest.newBuilder(URI.create("http://localhost:" + webPort + "/")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals("GET / should return 200", 200, indexRes.statusCode());
+            assertTrue("HTML should contain game title", indexRes.body().contains("CHINESE CHECKERS"));
+
+            HttpResponse<String> healthRes = http.send(
+                    HttpRequest.newBuilder(URI.create("http://localhost:" + webPort + "/health")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals("GET /health should return 200", 200, healthRes.statusCode());
+            assertTrue("health response should contain ok", healthRes.body().contains("ok"));
+
+            BlockingQueue<String> wsInbox = new LinkedBlockingQueue<>();
+            StringBuilder frameBuf = new StringBuilder();
+            WebSocket ws = http.newWebSocketBuilder()
+                    .buildAsync(URI.create("ws://localhost:" + webPort + "/ws"), new WebSocket.Listener() {
+                        @Override
+                        public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+                            frameBuf.append(data);
+                            if (last) {
+                                wsInbox.offer(frameBuf.toString());
+                                frameBuf.setLength(0);
+                            }
+                            webSocket.request(1);
+                            return null;
+                        }
+                    }).get(5, TimeUnit.SECONDS);
+
+            assertTrue("WebSocket should receive CONNECTED", awaitQueuePrefix(wsInbox, "CONNECTED") != null);
+            ws.sendText("REGISTER|ws_alice|Secret123", true).get(3, TimeUnit.SECONDS);
+            assertEquals("WebSocket registration should succeed", "REGISTER_SUCCESS",
+                    awaitQueuePrefix(wsInbox, "REGISTER_SUCCESS"));
+
+            ws.sendText("LOGIN|ws_alice|Secret123", true).get(3, TimeUnit.SECONDS);
+            String loginOk = awaitQueuePrefix(wsInbox, "LOGIN_SUCCESS");
+            assertTrue("WebSocket login should succeed", loginOk != null && loginOk.contains("ws_alice"));
+
+            ws.sendText("CREATE_ROOM|CHINESE_CHECKERS|2|WebRoom", true).get(3, TimeUnit.SECONDS);
+            String roomOk = awaitQueuePrefix(wsInbox, "CREATE_ROOM_SUCCESS");
+            assertTrue("WebSocket create room should succeed", roomOk != null && roomOk.contains("WebRoom"));
+
+            ws.sendClose(WebSocket.NORMAL_CLOSURE, "done").get(3, TimeUnit.SECONDS);
+        } finally {
+            webServer.stop();
+            manager.shutdown();
         }
     }
 

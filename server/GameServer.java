@@ -1,6 +1,7 @@
 package server;
 
 import network.TlsSupport;
+import server.web.WebGatewayServer;
 
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -19,11 +20,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class GameServer {
 
     private static final int DEFAULT_PORT = 6000;
+    private static final int DEFAULT_WEB_PORT = 8080;
     private static final int CORE_THREADS = 4;
     private static final int MAX_CLIENTS = 64;
     private static final int QUEUE_CAPACITY = 32;
 
     private final int port;
+    private final int webPort;
     private final boolean useTls;
     private final Path keystorePath;
     private final ServerManager serverManager;
@@ -31,13 +34,37 @@ public class GameServer {
 
     private volatile boolean running;
     private ServerSocket serverSocket;
+    private WebGatewayServer webGateway;
 
     public GameServer() {
         this(resolveConfiguredPort(),
                 TlsSupport.isTlsEnabledByDefault(),
                 resolveDataDir().resolve("accounts.db"),
                 resolveDataDir().resolve("stats.db"),
-                resolveDataDir().resolve("server-keystore.p12"));
+                resolveDataDir().resolve("server-keystore.p12"),
+                resolveWebPort(resolveConfiguredPort()));
+    }
+
+    public static int resolveWebPort(int tcpPort) {
+        String raw = System.getProperty("gamehub.webPort");
+        if (raw == null || raw.isBlank()) {
+            raw = System.getenv("GAMEHUB_WEB_PORT");
+        }
+        if (raw == null || raw.isBlank()) {
+            String envPort = System.getenv("PORT");
+            if (envPort != null && !envPort.isBlank()) {
+                raw = envPort;
+            }
+        }
+        if (raw != null && !raw.isBlank()) {
+            try {
+                int parsed = Integer.parseInt(raw.trim());
+                if (parsed >= 0 && parsed <= 65535 && parsed != tcpPort) {
+                    return parsed;
+                }
+            } catch (NumberFormatException ignored) {}
+        }
+        return DEFAULT_WEB_PORT != tcpPort ? DEFAULT_WEB_PORT : 8081;
     }
 
     public static int resolveConfiguredPort() {
@@ -71,7 +98,12 @@ public class GameServer {
     }
 
     public GameServer(int port, boolean useTls, Path accountsFile, Path statsFile, Path keystorePath) {
+        this(port, useTls, accountsFile, statsFile, keystorePath, -1);
+    }
+
+    public GameServer(int port, boolean useTls, Path accountsFile, Path statsFile, Path keystorePath, int webPort) {
         this.port = port;
+        this.webPort = webPort;
         this.useTls = useTls;
         this.keystorePath = keystorePath;
         this.serverManager = new ServerManager(accountsFile, statsFile);
@@ -109,6 +141,11 @@ public class GameServer {
         try (ServerSocket socket = openServerSocket()) {
             this.serverSocket = socket;
             this.running = true;
+
+            if (webPort >= 0) {
+                webGateway = new WebGatewayServer(webPort, serverManager, Path.of("web"));
+                webGateway.startAsync();
+            }
 
             System.out.println("Server started successfully!");
             System.out.println("Waiting for players...");
@@ -160,6 +197,9 @@ public class GameServer {
 
     public void stop() {
         running = false;
+        if (webGateway != null) {
+            webGateway.stop();
+        }
         if (serverSocket != null && !serverSocket.isClosed()) {
             try {
                 serverSocket.close();

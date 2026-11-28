@@ -33,11 +33,11 @@ Requires **JDK 17+** (includes `keytool` and Swing/AWT). The client is a desktop
 
 Because `GameServer` speaks a raw **TLS TCP** socket protocol (not HTTP), deploy the server using the included `Dockerfile`, `railway.json`, or `fly.toml`:
 
-### Option A — Railway (Docker + Public TCP Proxy)
+### Option A — Railway (Web Browser URL + Desktop TCP Proxy)
 1. In [Railway](https://railway.com/), click **New Project -> Deploy from GitHub Repo** and select `DearDK14/ChineseCheckers-GameHub` (uses `Dockerfile` & `railway.json`).
 2. Add a **Volume** mounted at `/app/data` so `accounts.db`, `stats.db`, and `server-keystore.p12` persist across redeploys.
-3. In **Service Settings -> Networking -> TCP Proxy**, expose internal port **`6000`**. Railway gives you a public `host:port` (e.g., `monorail.proxy.rlwy.net:12345`).
-4. On each player's desktop client, open **Settings -> Server & Network**, enter that Railway `host` and `port`, and click **SAVE SETTINGS**.
+3. **Browser Play (No downloads / `.jar` needed):** Under **Settings -> Networking -> Public Networking**, click **Generate Domain** and target port **`8080`**. Open the generated `https://...up.railway.app` URL in Chrome, Edge, or any mobile browser to play both **VS Computer** and **Online Multiplayer**!
+4. **Desktop Client Play:** Under **Settings -> Networking -> TCP Proxy**, expose port **`6000`**. Desktop clients share the exact same accounts, rooms, matches, and leaderboard as Web Browser players.
 
 ### Option B — Fly.io (`fly.toml` Raw TCP Service)
 ```bash
@@ -62,7 +62,7 @@ Server configuration overrides: `GAMEHUB_PORT` (or `PORT`), `GAMEHUB_DATA_DIR`, 
 - **`network/`** — `TlsSupport` (auto-generated PKCS12 server keystore + client TOFU certificate fingerprint verification on `TLSv1.3`/`TLSv1.2`), `GameClient`, and `ServerListener`.
 - **`client/`** — Swing GUI (`ChineseCheckersClient`, `BoardPanel`, `AvatarRenderer`, `SoundEngine`) supporting Offline VS Computer, Online Multiplayer, Avatar DPs, Chat with context-aware AI replies, Leaderboard, and synthesized Web/JavaSound effects.
 - **`model/`** — `BoardState` and `RoomInfo`.
-- **`tests/`** — Dependency-free automated test suite (`80` tests covering board geometry, move validation, rules, PBKDF2 authentication & persistence, log sanitization, stats/leaderboard, rooms, and TLS socket integration).
+- **`tests/`** — Dependency-free automated test suite (`81` tests covering board geometry, move validation, rules, PBKDF2 authentication & persistence, log sanitization, stats/leaderboard, rooms, TLS sockets, and WebSocket gateway integration).
 
 ## Feature notes
 

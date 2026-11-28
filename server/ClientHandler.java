@@ -12,6 +12,11 @@ public class ClientHandler implements Runnable {
     private BufferedReader input;
     private PrintWriter output;
 
+    protected ClientHandler(ServerManager serverManager) {
+        this.socket = null;
+        this.serverManager = serverManager;
+    }
+
     public ClientHandler(
             Socket socket,
             ServerManager serverManager) {
