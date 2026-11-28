@@ -29,6 +29,8 @@ public class AllTests {
 
         if (SimpleTest.anyFailures()) {
             System.exit(1);
+        } else {
+            System.exit(0);
         }
     }
 }

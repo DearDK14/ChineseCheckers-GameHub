@@ -246,7 +246,7 @@ public class Board {
      * described in the class Javadoc and verified by simulation to be
      * disjoint, board-valid, and exactly 10 cells per corner.
      */
-    static int[][] getCornerPositions(int corner) {
+    public static int[][] getCornerPositions(int corner) {
 
         switch (corner) {
 

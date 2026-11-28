@@ -226,6 +226,113 @@ public class ProtocolIntegrationTest {
         }
     }
 
+    public void testGuestAutoRegistrationAndRoomCodeJoining() throws Exception {
+        TestServer server = new TestServer();
+        try {
+            String hostGuestId = "Guest_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
+            String friendGuestId = "Guest_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
+            assertFalse("Guest IDs must be non-repeating and unique", hostGuestId.equals(friendGuestId));
+
+            // Host connects and auto-authenticates as guest
+            TestClient host = new TestClient(server.port());
+            host.await("CONNECTED");
+            host.send("REGISTER|" + hostGuestId + "|pass_" + hostGuestId);
+            host.await("REGISTER_SUCCESS");
+            host.send("LOGIN|" + hostGuestId + "|pass_" + hostGuestId);
+            String hostLogin = host.await("LOGIN_SUCCESS");
+            assertTrue("Host should log in as guest", hostLogin.contains(hostGuestId));
+
+            // Host creates a room with code
+            host.send("CREATE_ROOM|CHINESE_CHECKERS|6|" + hostGuestId + "'s Room");
+            String created = host.await("CREATE_ROOM_SUCCESS");
+            String roomCode = created.split("\\|")[1];
+            assertTrue("Room code should not be empty", roomCode != null && !roomCode.isEmpty());
+            host.await("ROOM_UPDATE"); // Consume initial room update for host alone
+
+            // Friend connects and auto-authenticates as another unique guest
+            TestClient friend = new TestClient(server.port());
+            friend.await("CONNECTED");
+            friend.send("REGISTER|" + friendGuestId + "|pass_" + friendGuestId);
+            friend.await("REGISTER_SUCCESS");
+            friend.send("LOGIN|" + friendGuestId + "|pass_" + friendGuestId);
+            String friendLogin = friend.await("LOGIN_SUCCESS");
+            assertTrue("Friend should log in as unique guest", friendLogin.contains(friendGuestId));
+
+            // Friend joins using room code
+            friend.send("JOIN_ROOM|" + roomCode);
+            String joined = friend.await("JOIN_ROOM_SUCCESS");
+            assertTrue("Friend should join room with code", joined.contains(roomCode));
+
+            // Host receives room update showing both players in room
+            String hostRoomUpdate = host.await("ROOM_UPDATE");
+            assertTrue("Host update should include host name", hostRoomUpdate.contains(hostGuestId));
+            assertTrue("Host update should include joined friend", hostRoomUpdate.contains(friendGuestId));
+
+            // Host clicks PLAY (START_ROOM) -> GAME_STARTED broadcast
+            host.send("START_ROOM|" + roomCode);
+            String hostGameStart = host.await("GAME_STARTED");
+            String friendGameStart = friend.await("GAME_STARTED");
+            assertTrue("Host should receive game start", hostGameStart.contains(roomCode));
+            assertTrue("Friend should receive game start", friendGameStart.contains(roomCode));
+
+            host.close();
+            friend.close();
+        } finally {
+            server.stop();
+        }
+    }
+
+    public void testRoomChatBroadcastBetweenPlayers() throws Exception {
+        TestServer server = new TestServer();
+        try {
+            TestClient alice = new TestClient(server.port());
+            TestClient bob = new TestClient(server.port());
+
+            alice.await("CONNECTED");
+            bob.await("CONNECTED");
+
+            alice.send("REGISTER|chat_alice|pass123");
+            alice.await("REGISTER_SUCCESS");
+            alice.send("LOGIN|chat_alice|pass123");
+            alice.await("LOGIN_SUCCESS");
+
+            bob.send("REGISTER|chat_bob|pass123");
+            bob.await("REGISTER_SUCCESS");
+            bob.send("LOGIN|chat_bob|pass123");
+            bob.await("LOGIN_SUCCESS");
+
+            alice.send("CREATE_ROOM|ChatRoom|2");
+            String created = alice.await("CREATE_ROOM_SUCCESS");
+            String roomId = created.split("\\|")[1];
+
+            bob.send("JOIN_ROOM|" + roomId);
+            bob.await("JOIN_ROOM_SUCCESS");
+
+            // Alice sends a CHAT message
+            alice.send("CHAT|" + roomId + "|Hello Bob!");
+
+            // Both Alice and Bob receive broadcast CHAT
+            String aliceChat = alice.await("CHAT");
+            String bobChat = bob.await("CHAT");
+
+            assertTrue("Alice should receive CHAT broadcast", aliceChat.contains("CHAT|" + roomId + "|chat_alice|Hello Bob!"));
+            assertTrue("Bob should receive CHAT broadcast", bobChat.contains("CHAT|" + roomId + "|chat_alice|Hello Bob!"));
+
+            // Bob replies with an emote
+            bob.send("CHAT|" + roomId + "|Good luck!");
+            String aliceEmote = alice.await("CHAT");
+            String bobEmote = bob.await("CHAT");
+
+            assertTrue("Alice should receive Bob's reply", aliceEmote.contains("CHAT|" + roomId + "|chat_bob|Good luck!"));
+            assertTrue("Bob should receive own reply", bobEmote.contains("CHAT|" + roomId + "|chat_bob|Good luck!"));
+
+            alice.close();
+            bob.close();
+        } finally {
+            server.stop();
+        }
+    }
+
     private int countOccurrences(String haystack, String needle) {
         int count = 0;
         int index = 0;

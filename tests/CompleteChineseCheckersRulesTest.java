@@ -360,4 +360,78 @@ public class CompleteChineseCheckersRulesTest {
         assertEquals("Chinese checkers star board has exactly 121 cells",
                 121, board.getBoardState().size());
     }
+
+    // TEST 26: Multiple jump over multiple times displays all possible jump destinations across all directions.
+    public void test26_MultipleJumpOverMultipleTimesSimultaneouslyAvailable() {
+        Board board = new Board(Arrays.asList("alice", "bob"));
+        MoveValidator validator = new MoveValidator(board);
+
+        // Place alice marble at (4, 12)
+        board.movePiece(0, 12, 4, 12);
+        // Path 1 (Down-Left): obstacle at (5, 11), landing 1 at (6, 10), obstacle at (7, 9), landing 2 at (8, 8)
+        board.movePiece(13, 9, 5, 11);
+        board.movePiece(13, 11, 7, 9);
+        // Path 2 (Down-Right): obstacle at (5, 13), landing 1 at (6, 14), obstacle at (7, 15), landing 2 at (8, 16)
+        board.movePiece(13, 13, 5, 13);
+        board.movePiece(13, 15, 7, 15);
+
+        List<int[]> jumps = validator.getValidJumpDestinations(4, 12);
+
+        boolean hasDownLeft1 = jumps.stream().anyMatch(j -> j[0] == 6 && j[1] == 10);
+        boolean hasDownLeft2 = jumps.stream().anyMatch(j -> j[0] == 8 && j[1] == 8);
+        boolean hasDownRight1 = jumps.stream().anyMatch(j -> j[0] == 6 && j[1] == 14);
+        boolean hasDownRight2 = jumps.stream().anyMatch(j -> j[0] == 8 && j[1] == 16);
+
+        assertTrue("Multi-jump path 1 intermediate (6, 10) must be shown", hasDownLeft1);
+        assertTrue("Multi-jump path 1 chained landing (8, 8) must be shown", hasDownLeft2);
+        assertTrue("Multi-jump path 2 intermediate (6, 14) must be shown", hasDownRight1);
+        assertTrue("Multi-jump path 2 chained landing (8, 16) must be shown", hasDownRight2);
+    }
+
+    // TEST 27: Multiple jump executes in one move and immediately passes turn with NO END TURN required.
+    public void test27_MultipleJumpExecutesInOneMoveAndImmediatelyPassesTurnNoEndTurn() {
+        ChineseCheckersGame game = new ChineseCheckersGame(Arrays.asList("alice", "bob"));
+        game.startGame();
+        Board board = game.getBoard();
+
+        // Setup 2-stage jump for Alice from (4, 12) to (8, 8)
+        board.movePiece(0, 12, 4, 12);
+        board.movePiece(13, 9, 5, 11);
+        board.movePiece(13, 11, 7, 9);
+
+        // Alice executes multi-jump directly to (8, 8)
+        boolean moved = game.makeMove("alice", 4, 12, 8, 8);
+        assertTrue("Multi-jump execution succeeds", moved);
+        assertEquals("Alice marble landed at destination (8, 8)", "alice", board.getPiece(8, 8));
+        assertNull("Origin (4, 12) is now empty", board.getPiece(4, 12));
+        assertEquals("Obstacle piece 1 at (5, 11) is retained (not captured)", "bob", board.getPiece(5, 11));
+        assertEquals("Obstacle piece 2 at (7, 9) is retained (not captured)", "bob", board.getPiece(7, 9));
+
+        // Turn IMMEDIATELY passes to Bob without any END TURN action
+        assertEquals("Turn immediately advances to bob", "bob", game.getCurrentPlayer());
+        assertFalse("Chain state must not be open", game.isChainOpen());
+
+        // Alice cannot make a second move in this turn
+        assertFalse("Alice cannot move again", game.makeMove("alice", 8, 8, 9, 9));
+    }
+
+    // TEST 28: Multi-jump tracks and shows each intermediate point (not a direct straight line).
+    public void test28_MultiJumpShowsEachIntermediatePointNotStraightLine() {
+        Board board = new Board(Arrays.asList("alice", "bob"));
+        MoveValidator validator = new MoveValidator(board);
+
+        // Setup 2-stage jump: (4, 12) -> over (5, 11) -> (6, 10) -> over (7, 9) -> (8, 8)
+        board.movePiece(0, 12, 4, 12);
+        board.movePiece(13, 9, 5, 11);
+        board.movePiece(13, 11, 7, 9);
+
+        List<int[]> jumpPath = validator.findJumpPath(4, 12, 8, 8);
+        assertEquals("Path must have 3 waypoints", 3, jumpPath.size());
+        assertEquals("First point is origin (4, 12)", 4, jumpPath.get(0)[0]);
+        assertEquals("First point is origin (4, 12)", 12, jumpPath.get(0)[1]);
+        assertEquals("Second point is intermediate landing (6, 10)", 6, jumpPath.get(1)[0]);
+        assertEquals("Second point is intermediate landing (6, 10)", 10, jumpPath.get(1)[1]);
+        assertEquals("Final point is landing (8, 8)", 8, jumpPath.get(2)[0]);
+        assertEquals("Final point is landing (8, 8)", 8, jumpPath.get(2)[1]);
+    }
 }

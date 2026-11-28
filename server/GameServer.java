@@ -1,12 +1,13 @@
 package server;
 
+
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
 
 public class GameServer {
 
-    private static final int PORT = 5000;
+    private static final int PORT = 6000;
 
     private final ServerManager serverManager;
 

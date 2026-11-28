@@ -9,9 +9,16 @@ import java.awt.event.MouseEvent;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Point2D;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
+import java.util.Set;
 
 /**
  * Modern Deluxe BoardPanel for Chinese Checkers.
@@ -99,8 +106,11 @@ public class BoardPanel extends JPanel {
     // Movement highlights: hops vs jumps
     private final List<Point> validHops = new ArrayList<>();
     private final List<Point> validJumps = new ArrayList<>();
+    private final Map<Point, List<Point>> jumpPaths = new HashMap<>();
     private Point lastMoveFrom = null;
     private Point lastMoveTo = null;
+    private List<Point> lastMovePath = new ArrayList<>();
+    private List<Point> pendingMovePath = null;
 
     // Pulse animation
     private double pulsePhase = 0;
@@ -108,6 +118,7 @@ public class BoardPanel extends JPanel {
 
     // Smooth piece movement animation
     private boolean isAnimating = false;
+    private List<Point> animPath = null;
     private Point animStartPix = null;
     private Point animEndPix = null;
     private Color animPieceColor = null;
@@ -206,31 +217,146 @@ public class BoardPanel extends JPanel {
     public void setLastMove(int fromRow, int fromCol, int toRow, int toCol) {
         this.lastMoveFrom = new Point(fromRow, fromCol);
         this.lastMoveTo = new Point(toRow, toCol);
+
+        if (pendingMovePath != null && !pendingMovePath.isEmpty()
+                && pendingMovePath.get(0).x == fromRow && pendingMovePath.get(0).y == fromCol
+                && pendingMovePath.get(pendingMovePath.size() - 1).x == toRow
+                && pendingMovePath.get(pendingMovePath.size() - 1).y == toCol) {
+            this.lastMovePath = new ArrayList<>(pendingMovePath);
+            this.pendingMovePath = null;
+        } else {
+            this.lastMovePath = findMovePath(fromRow, fromCol, toRow, toCol);
+        }
         repaint();
+    }
+
+    public void setLastMovePath(List<Point> path) {
+        if (path != null && !path.isEmpty()) {
+            this.lastMoveFrom = path.get(0);
+            this.lastMoveTo = path.get(path.size() - 1);
+            this.lastMovePath = new ArrayList<>(path);
+        } else {
+            clearLastMove();
+        }
+        repaint();
+    }
+
+    public List<Point> getLastMovePath() {
+        return lastMovePath != null ? new ArrayList<>(lastMovePath) : new ArrayList<>();
     }
 
     public void clearLastMove() {
         this.lastMoveFrom = null;
         this.lastMoveTo = null;
+        this.lastMovePath.clear();
+        this.pendingMovePath = null;
         repaint();
     }
 
     /**
-     * Triggers a smooth movement animation for a piece from (fromRow, fromCol) to (toRow, toCol).
+     * Finds the sequence of jump coordinates [P0, P1, P2, ... Pk] taken from
+     * (fromRow, fromCol) to (toRow, toCol) across intermediate jump landing points.
+     */
+    public List<Point> findMovePath(int fromRow, int fromCol, int toRow, int toCol) {
+        Point from = new Point(fromRow, fromCol);
+        Point to = new Point(toRow, toCol);
+        if (from.equals(to)) {
+            return Collections.singletonList(from);
+        }
+
+        // Direct adjacent hop
+        for (int[] d : DIRECTIONS) {
+            if (fromRow + d[0] == toRow && fromCol + d[1] == toCol) {
+                return Arrays.asList(from, to);
+            }
+        }
+
+        // If jumpPaths already has the path, use it!
+        for (Map.Entry<Point, List<Point>> entry : jumpPaths.entrySet()) {
+            if (entry.getKey().x == toRow && entry.getKey().y == toCol) {
+                List<Point> p = entry.getValue();
+                if (p != null && !p.isEmpty() && p.get(0).x == fromRow && p.get(0).y == fromCol) {
+                    return new ArrayList<>(p);
+                }
+            }
+        }
+
+        // BFS to find the jump sequence from (fromRow, fromCol) to (toRow, toCol)
+        Queue<List<Point>> queue = new LinkedList<>();
+        Set<String> visited = new HashSet<>();
+
+        queue.add(Collections.singletonList(from));
+        visited.add(fromRow + "," + fromCol);
+
+        while (!queue.isEmpty()) {
+            List<Point> path = queue.poll();
+            Point curr = path.get(path.size() - 1);
+
+            for (int[] d : DIRECTIONS) {
+                int midR = curr.x + d[0];
+                int midC = curr.y + d[1];
+                int landR = curr.x + d[0] * 2;
+                int landC = curr.y + d[1] * 2;
+
+                if (!BoardState.isValidPosition(midR, midC)) continue;
+                // Origin (fromRow, fromCol) has no piece to jump over
+                if (midR == fromRow && midC == fromCol) continue;
+                if (state != null && !state.isOccupied(midR, midC)) continue;
+
+                if (!BoardState.isValidPosition(landR, landC)) continue;
+                if (landR == fromRow && landC == fromCol) continue;
+                // Landing must be empty OR is the destination (toRow, toCol)
+                if (state != null && state.isOccupied(landR, landC) && !(landR == toRow && landC == toCol)) continue;
+
+                String key = landR + "," + landC;
+                if (!visited.contains(key)) {
+                    visited.add(key);
+                    Point landPt = new Point(landR, landC);
+                    List<Point> nextPath = new ArrayList<>(path);
+                    nextPath.add(landPt);
+
+                    if (landPt.equals(to)) {
+                        return nextPath;
+                    }
+                    queue.add(nextPath);
+                }
+            }
+        }
+
+        return Arrays.asList(from, to);
+    }
+
+    /**
+     * Triggers a smooth movement animation for a piece from (fromRow, fromCol) to (toRow, toCol)
+     * traversing each waypoint in a multi-jump chain.
      */
     public void startPieceAnimation(int fromRow, int fromCol, int toRow, int toCol, String occupant, Runnable onComplete) {
         stopAnimation();
 
+        if (lastMovePath != null && !lastMovePath.isEmpty()
+                && lastMovePath.get(0).x == fromRow && lastMovePath.get(0).y == fromCol
+                && lastMovePath.get(lastMovePath.size() - 1).x == toRow
+                && lastMovePath.get(lastMovePath.size() - 1).y == toCol) {
+            this.animPath = new ArrayList<>(lastMovePath);
+        } else {
+            this.animPath = findMovePath(fromRow, fromCol, toRow, toCol);
+        }
+        if (this.animPath == null || this.animPath.size() < 2) {
+            this.animPath = Arrays.asList(new Point(fromRow, fromCol), new Point(toRow, toCol));
+        }
+
         animStartPix = toPixel(fromRow, fromCol);
         animEndPix = toPixel(toRow, toCol);
         animPieceColor = playerColors.getOrDefault(occupant, PALETTE[0]);
-        animPieceMine = occupant.equals(myUsername);
+        animPieceMine = occupant != null && occupant.equals(myUsername);
         animHideCell = new Point(toRow, toCol);
         animProgress = 0.0;
         isAnimating = true;
 
-        final int totalFrames = 12;
-        final int intervalMs = 15; // 180ms total duration
+        int numSegments = Math.max(1, this.animPath.size() - 1);
+        final int framesPerSegment = 5;
+        final int totalFrames = framesPerSegment * numSegments;
+        final int intervalMs = 12;
 
         animTimer = new Timer(intervalMs, e -> {
             animProgress += (1.0 / totalFrames);
@@ -253,6 +379,7 @@ public class BoardPanel extends JPanel {
         isAnimating = false;
         animProgress = 1.0;
         animHideCell = null;
+        animPath = null;
     }
 
     private double cellSize() {
@@ -344,8 +471,26 @@ public class BoardPanel extends JPanel {
             }
         }
 
-        // 6. Draw piece in-flight during smooth animation
-        if (isAnimating && animStartPix != null && animEndPix != null && animProgress < 1.0) {
+        // 6. Draw piece in-flight during smooth animation along waypoints
+        if (isAnimating && animPath != null && animPath.size() >= 2 && animProgress < 1.0) {
+            int numSegments = animPath.size() - 1;
+            double scaledT = Math.min(numSegments - 0.0001, animProgress * numSegments);
+            int segIdx = (int) Math.floor(scaledT);
+            double segT = scaledT - segIdx;
+            double ease = easeOutCubic(segT);
+
+            Point pA = toPixel(animPath.get(segIdx).x, animPath.get(segIdx).y);
+            Point pB = toPixel(animPath.get(segIdx + 1).x, animPath.get(segIdx + 1).y);
+
+            double currX = pA.x + (pB.x - pA.x) * ease;
+            double currY = pA.y + (pB.y - pA.y) * ease;
+
+            // Parabolic jump arc effect: slight upward lift during each jump
+            double arcLift = Math.sin(segT * Math.PI) * (r * 0.45);
+            Point currP = new Point((int) Math.round(currX), (int) Math.round(currY - arcLift));
+
+            drawPiece(g2, currP, r * 1.08, animPieceColor, animPieceMine, true);
+        } else if (isAnimating && animStartPix != null && animEndPix != null && animProgress < 1.0) {
             double ease = easeOutCubic(animProgress);
             double currX = animStartPix.x + (animEndPix.x - animStartPix.x) * ease;
             double currY = animStartPix.y + (animEndPix.y - animStartPix.y) * ease;
@@ -562,22 +707,66 @@ public class BoardPanel extends JPanel {
     }
 
     private void drawLastMoveIndicator(Graphics2D g2, double r) {
-        Point pFrom = toPixel(lastMoveFrom.x, lastMoveFrom.y);
-        Point pTo = toPixel(lastMoveTo.x, lastMoveTo.y);
+        if (lastMovePath == null || lastMovePath.size() < 2) {
+            if (lastMoveFrom == null || lastMoveTo == null) return;
+            lastMovePath = findMovePath(lastMoveFrom.x, lastMoveFrom.y, lastMoveTo.x, lastMoveTo.y);
+        }
 
         Stroke oldStroke = g2.getStroke();
-
-        // Dashed connection trail from origin to landing (Green #34C759)
-        g2.setColor(new Color(LAST_MOVE_COLOR.getRed(), LAST_MOVE_COLOR.getGreen(), LAST_MOVE_COLOR.getBlue(), 160));
         float[] dash = {6f, 6f};
-        g2.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10f, dash, 0f));
-        g2.drawLine(pFrom.x, pFrom.y, pTo.x, pTo.y);
 
-        // Origin ring (dashed)
+        // 1. Dashed connection trails connecting EACH waypoint segment (not a straight line)
+        g2.setColor(new Color(LAST_MOVE_COLOR.getRed(), LAST_MOVE_COLOR.getGreen(), LAST_MOVE_COLOR.getBlue(), 180));
+        g2.setStroke(new BasicStroke(2.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10f, dash, 0f));
+        for (int i = 0; i < lastMovePath.size() - 1; i++) {
+            Point pA = toPixel(lastMovePath.get(i).x, lastMovePath.get(i).y);
+            Point pB = toPixel(lastMovePath.get(i + 1).x, lastMovePath.get(i + 1).y);
+            g2.drawLine(pA.x, pA.y, pB.x, pB.y);
+        }
+
+        // 2. Origin ring at P0 (dashed green ring)
+        Point pFrom = toPixel(lastMovePath.get(0).x, lastMovePath.get(0).y);
+        g2.setColor(new Color(LAST_MOVE_COLOR.getRed(), LAST_MOVE_COLOR.getGreen(), LAST_MOVE_COLOR.getBlue(), 200));
+        g2.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10f, dash, 0f));
         g2.drawOval((int) Math.round(pFrom.x - r * 0.72), (int) Math.round(pFrom.y - r * 0.72),
                 (int) Math.round(1.44 * r), (int) Math.round(1.44 * r));
 
-        // Landing ring (solid bright Green #34C759)
+        // 3. Show each intermediate multiple jump point with distinct marker and step number
+        for (int i = 1; i < lastMovePath.size() - 1; i++) {
+            Point pMid = toPixel(lastMovePath.get(i).x, lastMovePath.get(i).y);
+            double midR = r * 0.65;
+
+            // Soft glowing disc
+            g2.setColor(new Color(LAST_MOVE_COLOR.getRed(), LAST_MOVE_COLOR.getGreen(), LAST_MOVE_COLOR.getBlue(), 60));
+            g2.fillOval((int) Math.round(pMid.x - midR), (int) Math.round(pMid.y - midR),
+                    (int) Math.round(2 * midR), (int) Math.round(2 * midR));
+
+            // Dashed green waypoint ring
+            g2.setColor(LAST_MOVE_COLOR);
+            g2.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10f, dash, 0f));
+            g2.drawOval((int) Math.round(pMid.x - midR), (int) Math.round(pMid.y - midR),
+                    (int) Math.round(2 * midR), (int) Math.round(2 * midR));
+
+            // Center pip
+            double pipR = r * 0.22;
+            g2.fillOval((int) Math.round(pMid.x - pipR), (int) Math.round(pMid.y - pipR),
+                    (int) Math.round(2 * pipR), (int) Math.round(2 * pipR));
+
+            // Badge number showing hop order (1, 2, ...)
+            g2.setFont(new Font("SansSerif", Font.BOLD, (int) Math.max(10, Math.round(r * 0.58))));
+            String stepStr = String.valueOf(i);
+            FontMetrics fm = g2.getFontMetrics();
+            int sx = pMid.x - fm.stringWidth(stepStr) / 2;
+            int sy = pMid.y + fm.getAscent() / 2 - 1;
+
+            g2.setColor(new Color(0, 0, 0, 180));
+            g2.drawString(stepStr, sx + 1, sy + 1);
+            g2.setColor(Color.WHITE);
+            g2.drawString(stepStr, sx, sy);
+        }
+
+        // 4. Landing ring at final destination (solid bright Green #34C759)
+        Point pTo = toPixel(lastMovePath.get(lastMovePath.size() - 1).x, lastMovePath.get(lastMovePath.size() - 1).y);
         g2.setColor(LAST_MOVE_COLOR);
         g2.setStroke(new BasicStroke(2.8f));
         g2.drawOval((int) Math.round(pTo.x - r - 4), (int) Math.round(pTo.y - r - 4),
@@ -589,27 +778,74 @@ public class BoardPanel extends JPanel {
     private void recalculateValidDestinations() {
         validHops.clear();
         validJumps.clear();
+        jumpPaths.clear();
 
         if (selectedRow == null || selectedCol == null || state == null) {
             return;
         }
 
+        // 1. Normal hops (1 adjacent empty cell)
         for (int[] d : DIRECTIONS) {
-            // Normal hop (1 adjacent empty cell)
             int toR = selectedRow + d[0];
             int toC = selectedCol + d[1];
             if (BoardState.isValidPosition(toR, toC) && !state.isOccupied(toR, toC)) {
                 validHops.add(new Point(toR, toC));
             }
+        }
 
-            // Jump move (legal if jumping over an adjacent piece into an empty cell)
-            int midR = selectedRow + d[0];
-            int midC = selectedCol + d[1];
-            int landR = selectedRow + d[0] * 2;
-            int landC = selectedCol + d[1] * 2;
-            if (BoardState.isValidPosition(midR, midC) && state.isOccupied(midR, midC)
-                    && BoardState.isValidPosition(landR, landC) && !state.isOccupied(landR, landC)) {
-                validJumps.add(new Point(landR, landC));
+        // 2. All Jump moves (single jump and multi-jump chains across all sides)
+        Queue<List<Point>> queue = new LinkedList<>();
+        Set<String> visited = new HashSet<>();
+
+        Point startPt = new Point(selectedRow, selectedCol);
+        queue.add(Collections.singletonList(startPt));
+        visited.add(selectedRow + "," + selectedCol);
+
+        while (!queue.isEmpty()) {
+            List<Point> path = queue.poll();
+            Point curr = path.get(path.size() - 1);
+
+            for (int[] d : DIRECTIONS) {
+                int midR = curr.x + d[0];
+                int midC = curr.y + d[1];
+                int landR = curr.x + d[0] * 2;
+                int landC = curr.y + d[1] * 2;
+
+                // Middle cell must be on board and occupied by any piece
+                if (!BoardState.isValidPosition(midR, midC)) {
+                    continue;
+                }
+                // Origin (selectedRow, selectedCol) is empty because the marble is in motion
+                if (midR == selectedRow && midC == selectedCol) {
+                    continue;
+                }
+                if (!state.isOccupied(midR, midC)) {
+                    continue;
+                }
+
+                // Landing cell must be on board and empty
+                if (!BoardState.isValidPosition(landR, landC)) {
+                    continue;
+                }
+                // Cannot land back on origin
+                if (landR == selectedRow && landC == selectedCol) {
+                    continue;
+                }
+                if (state.isOccupied(landR, landC)) {
+                    continue;
+                }
+
+                String key = landR + "," + landC;
+                if (!visited.contains(key)) {
+                    visited.add(key);
+                    Point landPt = new Point(landR, landC);
+                    validJumps.add(landPt);
+
+                    List<Point> nextPath = new ArrayList<>(path);
+                    nextPath.add(landPt);
+                    jumpPaths.put(landPt, nextPath);
+                    queue.add(nextPath);
+                }
             }
         }
     }
@@ -791,12 +1027,22 @@ public class BoardPanel extends JPanel {
 
         int fromR = selectedRow;
         int fromC = selectedCol;
+        Point destPt = new Point(row, col);
+        List<Point> chosenPath = jumpPaths.get(destPt);
+
+        // If a jump was clicked with cached path, save it so setLastMove gets the exact path
+        if (chosenPath != null) {
+            this.pendingMovePath = new ArrayList<>(chosenPath);
+        } else {
+            this.pendingMovePath = null;
+        }
 
         // Clear selection state
         selectedRow = null;
         selectedCol = null;
         validHops.clear();
         validJumps.clear();
+        jumpPaths.clear();
         pulseTimer.stop();
         repaint();
 

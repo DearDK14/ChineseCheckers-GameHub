@@ -2,7 +2,9 @@ package server;
 
 import server.authentication.AuthManager;
 import server.games.GameManager;
+import server.games.chinesecheckers.Board;
 import server.games.chinesecheckers.ChineseCheckersGame;
+import server.games.chinesecheckers.MoveValidator;
 import server.lobby.LobbyManager;
 import server.rooms.GameRoom;
 import server.rooms.RoomManager;
@@ -237,6 +239,10 @@ public class ServerManager {
 
             case "BROADCAST":
                 handleBroadcast(client, parts);
+                break;
+
+            case "CHAT":
+                handleChat(client, parts);
                 break;
 
             default:
@@ -1017,9 +1023,44 @@ public class ServerManager {
             return;
         }
 
+        // If client sends BROADCAST|roomId|message, forward to handleChat
+        if (parts.length >= 3) {
+            handleChat(client, parts);
+            return;
+        }
+
         broadcast(
                 "SERVER|" + getMessage(parts)
         );
+    }
+
+    private void handleChat(
+            ClientHandler client,
+            String[] parts) {
+
+        if (!isLoggedIn(client)) {
+            client.sendMessage("ERROR|Login required");
+            return;
+        }
+
+        if (parts.length < 3) {
+            client.sendMessage("ERROR|Room and message required");
+            return;
+        }
+
+        String roomId = parts[1];
+        StringBuilder msgBuilder = new StringBuilder();
+        for (int i = 2; i < parts.length; i++) {
+            if (i > 2) msgBuilder.append("|");
+            msgBuilder.append(parts[i]);
+        }
+        String message = msgBuilder.toString();
+        String sender = getLoggedInUsername(client);
+        if (sender == null) {
+            sender = "Player";
+        }
+
+        broadcast("CHAT|" + roomId + "|" + sender + "|" + message);
     }
 
     private void broadcastLobbyUpdate() {
@@ -1197,6 +1238,61 @@ public class ServerManager {
         }
     }
 
+    private int[] findValidMoveForPlayer(ChineseCheckersGame game, String player) {
+        if (game == null || player == null) return null;
+        Board board = game.getBoard();
+        MoveValidator validator = game.getMoveValidator();
+        if (board == null || validator == null) return null;
+
+        List<String> players = game.getPlayers();
+        int pIndex = players.indexOf(player);
+        int[] corners = Board.getCornersForPlayerCount(players.size());
+        int startCorner = (corners != null && pIndex >= 0 && pIndex < corners.length) ? corners[pIndex] : 0;
+        int targetCorner = (startCorner + 3) % 6;
+        int[][] targetPositions = Board.getCornerPositions(targetCorner);
+
+        double goalR = 0, goalC = 0;
+        for (int[] p : targetPositions) {
+            goalR += p[0];
+            goalC += p[1];
+        }
+        goalR /= targetPositions.length;
+        goalC /= targetPositions.length;
+
+        int[] bestMove = null;
+        double bestDistReduction = -999999.0;
+
+        for (int r = 0; r < Board.getRows(); r++) {
+            for (int c = 0; c < Board.getCols(); c++) {
+                if (!player.equals(board.getPiece(r, c))) continue;
+
+                // Check hops
+                for (int[] hop : validator.getValidHopDestinations(r, c)) {
+                    double distBefore = Math.hypot(r - goalR, c - goalC);
+                    double distAfter = Math.hypot(hop[0] - goalR, hop[1] - goalC);
+                    double reduction = distBefore - distAfter;
+                    if (reduction > bestDistReduction || bestMove == null) {
+                        bestDistReduction = reduction;
+                        bestMove = new int[]{r, c, hop[0], hop[1]};
+                    }
+                }
+
+                // Check jumps
+                for (int[] jump : validator.getValidJumpDestinations(r, c)) {
+                    double distBefore = Math.hypot(r - goalR, c - goalC);
+                    double distAfter = Math.hypot(jump[0] - goalR, jump[1] - goalC);
+                    double reduction = (distBefore - distAfter) + 0.5; // Slight jump preference
+                    if (reduction > bestDistReduction || bestMove == null) {
+                        bestDistReduction = reduction;
+                        bestMove = new int[]{r, c, jump[0], jump[1]};
+                    }
+                }
+            }
+        }
+
+        return bestMove;
+    }
+
     private synchronized void handleTurnTimeout(String roomId) {
         ChineseCheckersGame game = gameManager.getGame(roomId);
         if (game == null || game.getStatus() != ChineseCheckersGame.GameStatus.PLAYING) {
@@ -1205,8 +1301,30 @@ public class ServerManager {
         }
 
         String timedOutPlayer = game.getCurrentPlayer();
-        String nextPlayer = game.skipTurn();
 
+        // If player didn't move any marble within 30s, automatically execute a valid legal move!
+        int[] autoMove = findValidMoveForPlayer(game, timedOutPlayer);
+        if (autoMove != null) {
+            boolean moved = game.makeMove(timedOutPlayer, autoMove[0], autoMove[1], autoMove[2], autoMove[3]);
+            if (moved) {
+                System.out.println("Auto-moved for timed-out player " + timedOutPlayer + " in room " + roomId + ": (" + autoMove[0] + "," + autoMove[1] + ") -> (" + autoMove[2] + "," + autoMove[3] + ")");
+                broadcast("MOVE|" + roomId + "|" + timedOutPlayer + "|" + autoMove[0] + "|" + autoMove[1] + "|" + autoMove[2] + "|" + autoMove[3]);
+                broadcastGameState(roomId);
+
+                if (game.isFinished()) {
+                    cancelTurnTimeout(roomId);
+                    broadcast("GAME_FINISHED|" + roomId + "|" + game.getWinner() + "|NORMAL");
+                    return;
+                }
+
+                scheduleTurnTimeout(roomId);
+                broadcast("TURN_CHANGED|" + roomId + "|" + game.getCurrentPlayer());
+                return;
+            }
+        }
+
+        // Fallback: If no valid move was possible, skip turn
+        String nextPlayer = game.skipTurn();
         System.out.println("Turn timed out in room " + roomId + " for player " + timedOutPlayer + ". Next: " + nextPlayer);
 
         broadcast("TURN_TIMEOUT|" + roomId + "|" + timedOutPlayer + "|" + nextPlayer);

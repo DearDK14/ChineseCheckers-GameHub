@@ -93,8 +93,8 @@ public class MoveValidatorTest {
 
         List<int[]> jumps = validator.getValidJumpDestinations(4, 12);
 
-        // All 3 jump options must be detected simultaneously!
-        assertEquals("should detect all 3 valid jump destinations simultaneously", 3, jumps.size());
+        // All 3 jump options must be detected simultaneously (plus any multiple-jump chains)!
+        assertTrue("should detect at least 3 valid jump destinations simultaneously", jumps.size() >= 3);
 
         boolean has2_10 = jumps.stream().anyMatch(j -> j[0] == 2 && j[1] == 10);
         boolean has6_10 = jumps.stream().anyMatch(j -> j[0] == 6 && j[1] == 10);
@@ -123,5 +123,46 @@ public class MoveValidatorTest {
         boolean has4_10 = hops.stream().anyMatch(h -> h[0] == 4 && h[1] == 10);
         assertTrue("contains (4, 8)", has4_8);
         assertTrue("contains (4, 10)", has4_10);
+    }
+
+    public void testMultipleJumpsChainedAcrossBoard() {
+        Board board = new Board(Arrays.asList("alice", "bob"));
+        MoveValidator validator = new MoveValidator(board);
+
+        // Place alice piece at (4, 12)
+        board.movePiece(0, 12, 4, 12);
+        // Place obstacle 1 at (5, 11)
+        board.movePiece(13, 9, 5, 11);
+        // Landing 1 is (6, 10) -- empty
+        // Place obstacle 2 at (7, 9)
+        board.movePiece(13, 11, 7, 9);
+        // Landing 2 is (8, 8) -- empty
+
+        List<int[]> jumps = validator.getValidJumpDestinations(4, 12);
+        boolean hasFirstJump = jumps.stream().anyMatch(j -> j[0] == 6 && j[1] == 10);
+        boolean hasChainedJump = jumps.stream().anyMatch(j -> j[0] == 8 && j[1] == 8);
+
+        assertTrue("must contain first single jump landing (6, 10)", hasFirstJump);
+        assertTrue("must contain chained multiple jump landing (8, 8)", hasChainedJump);
+        assertTrue("multi-jump (4,12) -> (8,8) is valid move", validator.isValidMove("alice", 4, 12, 8, 8));
+        assertTrue("isJumpMove recognizes multi-jump", validator.isJumpMove(4, 12, 8, 8));
+    }
+
+    public void testFindJumpPathReturnsEachWaypointAlongChain() {
+        Board board = new Board(Arrays.asList("alice", "bob"));
+        MoveValidator validator = new MoveValidator(board);
+
+        board.movePiece(0, 12, 4, 12);
+        board.movePiece(13, 9, 5, 11);
+        board.movePiece(13, 11, 7, 9);
+
+        List<int[]> path = validator.findJumpPath(4, 12, 8, 8);
+        assertEquals("Multi-jump path must have 3 waypoints (start, mid, end)", 3, path.size());
+        assertEquals("Waypoint 0 is start (4, 12)", 4, path.get(0)[0]);
+        assertEquals("Waypoint 0 is start (4, 12)", 12, path.get(0)[1]);
+        assertEquals("Waypoint 1 is intermediate jump point (6, 10)", 6, path.get(1)[0]);
+        assertEquals("Waypoint 1 is intermediate jump point (6, 10)", 10, path.get(1)[1]);
+        assertEquals("Waypoint 2 is landing (8, 8)", 8, path.get(2)[0]);
+        assertEquals("Waypoint 2 is landing (8, 8)", 8, path.get(2)[1]);
     }
 }
