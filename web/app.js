@@ -39,12 +39,30 @@
     return `<svg viewBox="0 0 100 100"><defs><linearGradient id="gb" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#026aa7"/></linearGradient></defs><circle cx="50" cy="50" r="48" fill="url(#gb)" stroke="#0284c7" stroke-width="3"/><rect x="18" y="72" width="64" height="34" rx="20" fill="#0f2a4a"/><polygon points="40,72 50,88 60,72" fill="#eef9fe"/><rect x="44" y="60" width="12" height="15" fill="#f3b68c"/><rect x="31" y="30" width="38" height="40" rx="19" fill="#facea8"/><circle cx="42" cy="48" r="3" fill="#1e293b"/><circle cx="58" cy="48" r="3" fill="#1e293b"/><path d="M44 57 Q50 63 56 57" stroke="#b91c1c" stroke-width="2.5" fill="none" stroke-linecap="round"/><path d="M27 42 Q46 16 69 21 Q74 34 71 42 Q53 28 27 42Z" fill="#3b2213"/></svg>`;
   }
 
+  /**
+   * Web Audio synthesizer featuring tactile water-drop SFX and the upgraded
+   * polyphonic "Coral Breeze" ambient progression (Cmaj9 -> Gmaj7/B -> Am9 -> Fmaj7).
+   */
   const Sound = (() => {
     let ctx = null;
     let sfx = localStorage.getItem("cc_sfx") !== "false";
     let ambience = localStorage.getItem("cc_ambience") === "true";
     let vol = Number(localStorage.getItem("cc_vol") ?? 80);
-    let ambienceTimer = null;
+    let songTimer = null;
+    let barIdx = 0;
+
+    const PAD_CHORDS = [
+      [130.81, 196.00, 246.94, 293.66], // Cmaj9
+      [123.47, 196.00, 246.94, 369.99], // Gmaj7/B
+      [110.00, 164.81, 246.94, 329.63], // Am9
+      [ 87.31, 174.61, 220.00, 329.63]  // Fmaj7
+    ];
+    const MELODY_BARS = [
+      [523.25, 587.33, 659.25, 783.99, 659.25, 587.33],
+      [493.88, 587.33, 739.99, 587.33, 493.88, 392.00],
+      [440.00, 523.25, 659.25, 783.99, 659.25, 523.25],
+      [349.23, 440.00, 523.25, 659.25, 587.33, 523.25]
+    ];
 
     function ensureCtx() {
       if (!ctx) {
@@ -55,7 +73,7 @@
       return ctx;
     }
 
-    function playTone(notes, scale = 0.25, force = false) {
+    function playTone(notes, scale = 0.25, force = false, waveType = "sine") {
       if ((!force && !sfx) || vol <= 0) return;
       const ac = ensureCtx();
       if (!ac) return;
@@ -64,11 +82,11 @@
       for (const [f0, f1, ms] of notes) {
         const osc = ac.createOscillator();
         const gain = ac.createGain();
-        osc.type = "sine";
+        osc.type = waveType;
         osc.frequency.setValueAtTime(f0, t);
         osc.frequency.linearRampToValueAtTime(f1, t + ms / 1000);
         gain.gain.setValueAtTime(0.001, t);
-        gain.gain.linearRampToValueAtTime(master, t + 0.01);
+        gain.gain.linearRampToValueAtTime(master, t + 0.012);
         gain.gain.exponentialRampToValueAtTime(0.0005, t + ms / 1000);
         osc.connect(gain);
         gain.connect(ac.destination);
@@ -78,16 +96,52 @@
       }
     }
 
+    function playCoralBreezeBar() {
+      if (!ambience || vol <= 0) return;
+      const ac = ensureCtx();
+      if (!ac) return;
+      const t0 = ac.currentTime + 0.02;
+      const chord = PAD_CHORDS[barIdx % PAD_CHORDS.length];
+      const melody = MELODY_BARS[barIdx % MELODY_BARS.length];
+      barIdx++;
+      const master = (vol / 100) * 0.075;
+
+      chord.forEach((freq, idx) => {
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        osc.type = idx === 0 ? "triangle" : "sine";
+        osc.frequency.setValueAtTime(freq, t0);
+        gain.gain.setValueAtTime(0.0005, t0);
+        gain.gain.linearRampToValueAtTime(master * (idx === 0 ? 0.85 : 0.45), t0 + 0.45);
+        gain.gain.linearRampToValueAtTime(0.0005, t0 + 2.35);
+        osc.connect(gain);
+        gain.connect(ac.destination);
+        osc.start(t0);
+        osc.stop(t0 + 2.4);
+      });
+
+      const stepSec = 2.4 / melody.length;
+      melody.forEach((freq, nIdx) => {
+        const nt = t0 + nIdx * stepSec;
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, nt);
+        gain.gain.setValueAtTime(0.0005, nt);
+        gain.gain.linearRampToValueAtTime(master * 0.9, nt + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.0005, nt + stepSec * 0.95);
+        osc.connect(gain);
+        gain.connect(ac.destination);
+        osc.start(nt);
+        osc.stop(nt + stepSec);
+      });
+    }
+
     function updateAmbience() {
-      if (ambienceTimer) { clearInterval(ambienceTimer); ambienceTimer = null; }
+      if (songTimer) { clearInterval(songTimer); songTimer = null; }
       if (ambience && vol > 0) {
-        const notes = [261.6, 293.6, 329.6, 392.0, 440.0, 523.2];
-        let i = 0;
-        ambienceTimer = setInterval(() => {
-          if (!ambience || vol <= 0) return;
-          const f = notes[i++ % notes.length];
-          playTone([[f, f, 360], [notes[(i + 1) % notes.length], notes[(i + 1) % notes.length], 420]], 0.06, true);
-        }, 3400);
+        playCoralBreezeBar();
+        songTimer = setInterval(playCoralBreezeBar, 2400);
       }
     }
 
@@ -102,11 +156,16 @@
         localStorage.setItem("cc_vol", String(v));
         updateAmbience();
       },
+      unlock: () => { if (ambience && !songTimer) updateAmbience(); },
       select: () => playTone([[580, 740, 50]], 0.22),
       move: () => playTone([[523, 659, 90]], 0.28),
       jump: () => playTone([[587, 622, 65], [784, 880, 95]], 0.30),
       invalid: () => playTone([[210, 155, 85]], 0.24),
       chat: () => playTone([[740, 880, 70]], 0.20),
+      reaction: () => playTone([[784, 1046, 70], [1175, 1318, 80]], 0.22),
+      invite: () => playTone([[587, 587, 75], [880, 880, 85], [1175, 1175, 130]], 0.28),
+      rematch: () => playTone([[440, 523, 80], [659, 880, 120]], 0.28),
+      tickWarning: () => playTone([[660, 620, 36]], 0.14),
       win: () => playTone([[523, 523, 95], [659, 659, 95], [784, 784, 105], [1046, 1046, 220]], 0.34),
       lose: () => playTone([[392, 349, 140], [294, 261, 210]], 0.28),
       test: (v) => { const old = vol; vol = v; playTone([[523, 523, 80], [659, 659, 85], [784, 1046, 150]], 0.32, true); vol = old; }
@@ -188,21 +247,48 @@
     return count;
   }
 
+  function readJsonSet(key) {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(key) || "[]"));
+    } catch { return new Set(); }
+  }
+
+  function writeJsonSet(key, set) {
+    localStorage.setItem(key, JSON.stringify([...set].slice(0, 30)));
+  }
+
   const state = {
     ws: null,
     connected: false,
     sessionId: null,
     username: null,
-    guestId: "Guest_" + Math.random().toString(16).slice(2, 8).toUpperCase(),
+    guestId: sessionStorage.getItem("cc_guest_id") || ("Guest_" + Math.random().toString(16).slice(2, 8).toUpperCase()),
     avatarDp: localStorage.getItem("cc_avatar_dp") || "BOY",
+    theme: localStorage.getItem("cc_theme") || "light",
+    uiScale: Number(localStorage.getItem("cc_ui_scale") || 100),
     aiWins: Number(localStorage.getItem("cc_ai_wins") || 0),
     aiGames: Number(localStorage.getItem("cc_ai_games") || 0),
     onlineWins: 0,
     onlineGames: 0,
+    onlineElo: 1000,
+    onlineXp: 0,
+    onlineLevel: 1,
+    onlineTier: "Silver",
+    achievements: ["Rookie Explorer"],
     leaderboard: [],
+    onlineUsers: [],
+    friends: readJsonSet("cc_friends"),
+    blocked: readJsonSet("cc_blocked"),
+    recentPlayers: [...readJsonSet("cc_recent")],
+    pingLatencyMs: null,
+    heartbeatTimer: null,
+    pendingInvite: null,
     aiPlayersCount: 2,
     aiDifficulty: "MEDIUM",
+    aiTurnDuration: 30,
     onlinePlayersCount: 2,
+    onlineTurnDuration: 30,
+    currentRoomTurnDuration: 30,
     currentRoomId: null,
     currentRoomName: "",
     roomPlayers: [],
@@ -228,8 +314,15 @@
     menuAngle: 0,
     activeView: "view-menu"
   };
+  sessionStorage.setItem("cc_guest_id", state.guestId);
 
   const $ = (id) => document.getElementById(id);
+
+  function applyThemeAndScale() {
+    document.documentElement.setAttribute("data-theme", state.theme);
+    $("btn-theme-toggle").textContent = state.theme === "dark" ? "☀️" : "🌙";
+    $("app-shell").style.zoom = state.uiScale === 100 ? "" : `${state.uiScale}%`;
+  }
 
   function showView(viewId) {
     state.activeView = viewId;
@@ -254,6 +347,22 @@
     return state.username || state.guestId;
   }
 
+  function recordRecentPlayers(list) {
+    const me = effectiveName();
+    let changed = false;
+    for (const p of list || []) {
+      if (!p || p === me || isBot(p)) continue;
+      if (!state.recentPlayers.includes(p)) {
+        state.recentPlayers.unshift(p);
+        changed = true;
+      }
+    }
+    if (changed) {
+      state.recentPlayers = state.recentPlayers.slice(0, 12);
+      writeJsonSet("cc_recent", new Set(state.recentPlayers));
+    }
+  }
+
   function refreshAccountHeader() {
     $("topbar-avatar").innerHTML = avatarSvg(state.avatarDp);
     const nameTag = $("topbar-name-tag");
@@ -274,14 +383,41 @@
     });
   }
 
+  function updateConnBadge() {
+    const el = $("btn-conn-status");
+    if (!state.connected) {
+      el.textContent = "◌ Connecting...";
+      el.className = "conn-badge connecting";
+    } else {
+      const rtt = state.pingLatencyMs != null ? ` • ${state.pingLatencyMs}ms` : "";
+      el.textContent = `● ONLINE${rtt}`;
+      el.className = "conn-badge online";
+    }
+  }
+
   function statsSummaryHtml() {
+    const oLoss = Math.max(0, state.onlineGames - state.onlineWins);
     const oPct = state.onlineGames > 0 ? Math.round((state.onlineWins * 100) / state.onlineGames) : 0;
+    const aLoss = Math.max(0, state.aiGames - state.aiWins);
     const aPct = state.aiGames > 0 ? Math.round((state.aiWins * 100) / state.aiGames) : 0;
+    const favMode = state.onlineGames >= state.aiGames && state.onlineGames > 0 ? "Online Multiplayer" : "VS Computer";
     const onlineLine = state.username
-      ? `<b>${state.onlineWins}</b> Wins / ${state.onlineGames} Games (${oPct}%)`
+      ? `<b>${state.onlineWins}W</b> - ${oLoss}L / ${state.onlineGames} Games (${oPct}%)`
       : "Sign in with Player ID to track Online Ranks";
     return `<span style="color:#0284c7;font-weight:700">Online:</span> ${onlineLine}<br>`
-      + `<span style="color:#059669;font-weight:700">VS Computer:</span> <b>${state.aiWins}</b> Wins / ${state.aiGames} Games (${aPct}%)`;
+      + `<span style="color:#059669;font-weight:700">VS Computer:</span> <b>${state.aiWins}W</b> - ${aLoss}L / ${state.aiGames} Games (${aPct}%)<br>`
+      + `<span style="color:#d97706;font-weight:700">Favorite Mode:</span> ${favMode}`;
+  }
+
+  function refreshProfileRankCard() {
+    $("profile-tier-pill").textContent = state.username ? state.onlineTier : "Guest";
+    $("profile-elo-val").textContent = state.username ? `ELO ${state.onlineElo}` : "Unranked";
+    $("profile-level-val").textContent = `Lv. ${state.onlineLevel}`;
+    const xpMod = state.onlineXp % 100;
+    $("profile-xp-fill").style.width = `${xpMod}%`;
+    $("profile-xp-label").textContent = `${xpMod} / 100 XP (Total ${state.onlineXp} XP)`;
+    $("profile-achievements-box").innerHTML = (state.achievements || ["Rookie Explorer"])
+      .map((a) => `<span class="ach-pill">🏅 ${escapeHtml(a)}</span>`).join("");
   }
 
   function refreshLeaderboardModal() {
@@ -295,17 +431,97 @@
       const pct = entry.games > 0 ? Math.round((entry.wins * 100) / entry.games) : 0;
       const isMe = entry.user === state.username;
       return `<div class="lb-row ${isMe ? "me" : ""}">
-        <span>#${idx + 1} ${idx === 0 ? "🏆" : ""} @${escapeHtml(entry.user)}${isMe ? " (You)" : ""}</span>
-        <span style="color:#059669">${entry.wins} W / ${entry.games} G (${pct}%)</span>
+        <span>#${idx + 1} ${idx === 0 ? "🏆" : ""} @${escapeHtml(entry.user)}${isMe ? " (You)" : ""} <small class="tier-badge">${escapeHtml(entry.tier)}</small></span>
+        <span style="color:#059669">${entry.elo} ELO • ${entry.wins}W/${entry.games}G (${pct}%)</span>
       </div>`;
     }).join("");
+  }
+
+  function refreshPlayersModal() {
+    const me = effectiveName();
+    const onlineBox = $("players-online-list");
+    const others = state.onlineUsers.filter((u) => u && u !== me);
+    if (!others.length) {
+      onlineBox.innerHTML = `<div class="empty-msg">No other players online right now.</div>`;
+    } else {
+      onlineBox.innerHTML = others.map((u) => {
+        const isFr = state.friends.has(u);
+        const isBlk = state.blocked.has(u);
+        const canInv = Boolean(state.currentRoomId && !isBlk);
+        return `<div class="lb-row">
+          <span>● @${escapeHtml(u)}${isFr ? " ⭐" : ""}${isBlk ? " 🚫" : ""}</span>
+          <div class="inline-actions">
+            ${canInv ? `<button class="btn btn-green btn-xs p-inv-btn" data-user="${escapeHtml(u)}">Invite</button>` : ""}
+            <button class="btn btn-white btn-xs p-fr-btn" data-user="${escapeHtml(u)}">${isFr ? "★" : "☆ Friend"}</button>
+            <button class="btn btn-white btn-xs p-blk-btn" data-user="${escapeHtml(u)}">${isBlk ? "Unblock" : "Block"}</button>
+          </div>
+        </div>`;
+      }).join("");
+    }
+
+    const recentBox = $("players-recent-list");
+    if (!state.recentPlayers.length) {
+      recentBox.innerHTML = `<div class="empty-msg">Play a match to see recent opponents.</div>`;
+    } else {
+      recentBox.innerHTML = state.recentPlayers.map((u) => `
+        <div class="lb-row">
+          <span>@${escapeHtml(u)}</span>
+          <span style="color:var(--muted);font-size:11px">${state.onlineUsers.includes(u) ? "● Online" : "Offline"}</span>
+        </div>
+      `).join("");
+    }
+
+    onlineBox.querySelectorAll(".p-inv-btn").forEach((b) => {
+      b.onclick = () => sendWs("INVITE", b.dataset.user, state.currentRoomId);
+    });
+    onlineBox.querySelectorAll(".p-fr-btn").forEach((b) => {
+      b.onclick = () => {
+        const u = b.dataset.user;
+        if (state.friends.has(u)) state.friends.delete(u); else state.friends.add(u);
+        writeJsonSet("cc_friends", state.friends);
+        refreshPlayersModal();
+      };
+    });
+    onlineBox.querySelectorAll(".p-blk-btn").forEach((b) => {
+      b.onclick = () => {
+        const u = b.dataset.user;
+        if (state.blocked.has(u)) state.blocked.delete(u); else state.blocked.add(u);
+        writeJsonSet("cc_blocked", state.blocked);
+        refreshPlayersModal();
+      };
+    });
+
+    const inviteChips = $("room-online-invite-chips");
+    if (inviteChips) {
+      const invitable = others.filter((u) => !state.roomPlayers.includes(u) && !state.blocked.has(u)).slice(0, 6);
+      inviteChips.innerHTML = invitable.length
+        ? invitable.map((u) => `<button class="btn btn-white btn-xs quick-inv-chip" data-user="${escapeHtml(u)}">+ Invite ${escapeHtml(u)}</button>`).join("")
+        : `<small class="muted-text">No idle players to invite right now — share Room Code <b>${escapeHtml(state.currentRoomId || "")}</b>!</small>`;
+      inviteChips.querySelectorAll(".quick-inv-chip").forEach((b) => {
+        b.onclick = () => {
+          sendWs("INVITE", b.dataset.user, state.currentRoomId);
+          b.disabled = true;
+          b.textContent = "✓ Sent";
+        };
+      });
+    }
   }
 
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
   }
 
-  // --- WebSocket Connection ---
+  // --- WebSocket Connection & Heartbeat ---
+  function startHeartbeat() {
+    if (state.heartbeatTimer) clearInterval(state.heartbeatTimer);
+    sendWs("PING", String(Date.now()));
+    state.heartbeatTimer = setInterval(() => {
+      if (state.connected && state.ws && state.ws.readyState === WebSocket.OPEN) {
+        sendWs("PING", String(Date.now()));
+      }
+    }, 10000);
+  }
+
   function connectWebSocket(onReady) {
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
       if (onReady) onReady();
@@ -319,11 +535,16 @@
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(`${proto}//${location.host}/ws`);
     state.ws = ws;
+    updateConnBadge();
 
     ws.onopen = () => {
       state.connected = true;
-      $("btn-conn-status").textContent = "● ONLINE";
-      $("btn-conn-status").className = "conn-badge online";
+      updateConnBadge();
+      startHeartbeat();
+      const savedSid = sessionStorage.getItem("cc_session_id");
+      if (savedSid && !state.sessionId) {
+        ws.send(`RESUME|${savedSid}`);
+      }
       if (onReady) onReady();
     };
 
@@ -332,9 +553,9 @@
     ws.onclose = () => {
       state.connected = false;
       state.sessionId = null;
-      $("btn-conn-status").textContent = "● OFFLINE";
-      $("btn-conn-status").className = "conn-badge offline";
-      setTimeout(() => { if (!state.connected) connectWebSocket(); }, 3000);
+      if (state.heartbeatTimer) { clearInterval(state.heartbeatTimer); state.heartbeatTimer = null; }
+      updateConnBadge();
+      setTimeout(() => { if (!state.connected) connectWebSocket(); }, 2500);
     };
   }
 
@@ -360,12 +581,33 @@
     });
   }
 
+  function showReactionBurst(sender, emoji) {
+    const layer = $("board-reaction-layer");
+    if (!layer) return;
+    const node = document.createElement("div");
+    node.className = "reaction-burst";
+    node.textContent = `${sender}: ${emoji}`;
+    node.style.left = `${30 + Math.random() * 40}%`;
+    layer.appendChild(node);
+    Sound.reaction();
+    setTimeout(() => node.remove(), 2200);
+  }
+
   function handleServerMessage(raw) {
     const parts = raw.split("|");
     const cmd = parts[0];
 
     switch (cmd) {
       case "CONNECTED":
+        break;
+      case "PONG":
+        if (parts[1]) {
+          const sent = Number(parts[1]);
+          if (Number.isFinite(sent) && sent > 0) {
+            state.pingLatencyMs = Math.max(1, Date.now() - sent);
+            updateConnBadge();
+          }
+        }
         break;
       case "REGISTER_SUCCESS":
         if (state.pendingAuthIntent) {
@@ -386,27 +628,34 @@
         }
         break;
       case "LOGIN_SUCCESS":
+      case "RESUME_SUCCESS":
         resetAuthSubmitBtns();
         state.sessionId = parts[1];
+        sessionStorage.setItem("cc_session_id", state.sessionId);
         if (state.pendingAuthIntent && !state.pendingAuthIntent.isGuest) {
           state.username = parts[2];
           localStorage.setItem("cc_last_user", state.username);
-        } else if (!parts[2].startsWith("Guest_")) {
+        } else if (parts[2] && !parts[2].startsWith("Guest_")) {
           state.username = parts[2];
         }
         state.pendingAuthIntent = null;
         refreshAccountHeader();
-        if (!$("modal-auth").classList.contains("hidden")) closeModals();
+        if (cmd === "LOGIN_SUCCESS" && !$("modal-auth").classList.contains("hidden")) closeModals();
+        sendWs("LOBBY");
         if (state.pendingRoomAction) {
           const fn = state.pendingRoomAction;
           state.pendingRoomAction = null;
           fn();
         }
         break;
+      case "RESUME_FAILED":
+        sessionStorage.removeItem("cc_session_id");
+        break;
       case "LOGIN_FAILED":
         resetAuthSubmitBtns();
         if (state.pendingAuthIntent && state.pendingAuthIntent.isGuest) {
           state.guestId = "Guest_" + Math.random().toString(16).slice(2, 8).toUpperCase();
+          sessionStorage.setItem("cc_guest_id", state.guestId);
           state.pendingAuthIntent = { user: state.guestId, pass: "pass_" + state.guestId, isGuest: true };
           sendWs("REGISTER", state.guestId, state.pendingAuthIntent.pass);
         } else {
@@ -416,9 +665,15 @@
         break;
       case "LOGOUT_SUCCESS":
         state.sessionId = null;
+        sessionStorage.removeItem("cc_session_id");
         state.username = null;
         state.onlineWins = 0;
         state.onlineGames = 0;
+        state.onlineElo = 1000;
+        state.onlineXp = 0;
+        state.onlineLevel = 1;
+        state.onlineTier = "Silver";
+        state.achievements = ["Rookie Explorer"];
         state.currentRoomId = null;
         refreshAccountHeader();
         showView("view-menu");
@@ -427,6 +682,12 @@
         if (parts[1] === state.username) {
           state.onlineWins = Number(parts[2] || 0);
           state.onlineGames = Number(parts[3] || 0);
+          state.onlineElo = Number(parts[4] || 1000);
+          state.onlineXp = Number(parts[5] || 0);
+          state.onlineLevel = Number(parts[6] || 1);
+          state.onlineTier = parts[7] || "Silver";
+          state.achievements = parts[8] ? parts[8].split(",").filter(Boolean) : ["Rookie Explorer"];
+          refreshProfileRankCard();
           $("profile-stats-box").innerHTML = statsSummaryHtml();
           $("lb-my-stats").innerHTML = statsSummaryHtml();
         }
@@ -434,10 +695,16 @@
       case "LEADERBOARD": {
         const payload = parts[1] || "";
         state.leaderboard = payload ? payload.split(";").map((item) => {
-          const [u, w, g] = item.split(",");
-          return { user: u, wins: Number(w || 0), games: Number(g || 0) };
+          const [u, w, g, elo, tier] = item.split(",");
+          return { user: u, wins: Number(w || 0), games: Number(g || 0), elo: Number(elo || 1000), tier: tier || "Silver" };
         }).filter((x) => x.user) : [];
         refreshLeaderboardModal();
+        break;
+      }
+      case "LOBBY_UPDATE": {
+        const rawUsers = parts[1] || "";
+        state.onlineUsers = rawUsers.split(",").map((s) => s.trim()).filter(Boolean);
+        refreshPlayersModal();
         break;
       }
       case "ROOMS_LIST":
@@ -446,32 +713,56 @@
       case "CREATE_ROOM_SUCCESS":
         state.currentRoomId = parts[1];
         state.currentRoomName = parts[2] || `${effectiveName()}'s Room`;
+        state.currentRoomTurnDuration = state.onlineTurnDuration;
         state.isHost = true;
         state.roomPlayers = [effectiveName()];
         renderWaitingRoom();
+        refreshPlayersModal();
         showView("view-room");
+        sendWs("LOBBY");
         break;
       case "JOIN_ROOM_SUCCESS":
         state.currentRoomId = parts[1];
         state.currentRoomName = parts[2] || `Room ${parts[1]}`;
         state.isHost = false;
         renderWaitingRoom();
+        refreshPlayersModal();
         showView("view-room");
+        sendWs("LOBBY");
         break;
       case "CREATE_ROOM_FAILED":
       case "JOIN_ROOM_FAILED":
       case "START_ROOM_FAILED":
+      case "REMATCH_FAILED":
+      case "INVITE_FAILED":
       case "ERROR":
-        alert(parts[1] || "Operation failed.");
+        showBannerAlert(parts[1] || "Operation could not complete.");
         break;
+      case "ROOM_INVITE": {
+        const fromUser = parts[1], roomId = parts[2], roomName = parts[3] || roomId;
+        if (state.blocked.has(fromUser)) break;
+        state.pendingInvite = { fromUser, roomId, roomName };
+        $("invite-toast-text").textContent = `📩 @${fromUser} invited you to "${roomName}" [${roomId}]`;
+        $("invite-toast").classList.remove("hidden");
+        Sound.invite();
+        break;
+      }
       case "ROOM_UPDATE":
         if (parts[1] === state.currentRoomId) {
-          state.currentRoomName = parts[2] || state.currentRoomName;
-          const hostName = parts[3];
-          state.isHost = hostName === effectiveName();
-          state.roomPlayers = (parts[4] || "").split(",").filter(Boolean);
-          $("room-capacity").textContent = `Players: ${parts[5] || state.roomPlayers.length} / ${parts[6] || 6}`;
+          // Server sends: ROOM_UPDATE|roomId|STATUS|p1,p2, (4 parts) or optional extended form
+          if (parts.length <= 4) {
+            state.roomPlayers = (parts[3] || "").split(",").filter(Boolean);
+            state.isHost = state.roomPlayers[0] === effectiveName();
+            $("room-capacity").textContent = `Players: ${state.roomPlayers.length} / ${state.onlinePlayersCount || 6}`;
+          } else {
+            state.currentRoomName = parts[2] || state.currentRoomName;
+            const hostName = parts[3];
+            state.isHost = hostName === effectiveName();
+            state.roomPlayers = (parts[4] || "").split(",").filter(Boolean);
+            $("room-capacity").textContent = `Players: ${parts[5] || state.roomPlayers.length} / ${parts[6] || 6}`;
+          }
           renderWaitingRoom();
+          refreshPlayersModal();
         }
         break;
       case "LEAVE_ROOM_SUCCESS":
@@ -482,8 +773,12 @@
         sendWs("LIST_ROOMS");
         break;
       case "GAME_STARTED":
-        if (parts[1] === state.currentRoomId) {
+        if (parts[1] === state.currentRoomId || !state.currentRoomId) {
+          state.currentRoomId = parts[1];
+          if (parts[2]) state.currentRoomTurnDuration = Number(parts[2]) || 30;
+          closeModals();
           startMultiplayerGameUi();
+          Sound.rematch();
           sendWs("GAME_STATE", state.currentRoomId);
         }
         break;
@@ -491,7 +786,13 @@
         if (!state.isAiMode && parts[1] === state.currentRoomId) {
           state.currentPlayer = parts[3];
           state.board = parseBoardString(parts[4]);
-          state.players = [...state.roomPlayers];
+          if (state.roomPlayers.length >= 2) {
+            state.players = [...state.roomPlayers];
+          } else {
+            const seen = [...new Set(Object.values(state.board))];
+            if (seen.length >= 2) state.players = seen;
+          }
+          recordRecentPlayers(state.players);
           state.selectedCell = null;
           state.hops = [];
           state.jumpsMap = new Map();
@@ -514,11 +815,21 @@
         Sound.invalid();
         $("east-status-msg").textContent = parts[1] || "Invalid move";
         break;
+      case "REACTION":
+        if (parts[1] === state.currentRoomId) {
+          const sender = parts[2], emoji = parts[3];
+          if (!state.blocked.has(sender)) {
+            showReactionBurst(sender === effectiveName() ? "You" : sender, emoji);
+          }
+        }
+        break;
       case "CHAT":
         if (parts[1] === state.currentRoomId) {
           const sender = parts[2];
-          const msg = parts.slice(3).join("|");
-          appendChat(sender === effectiveName() ? "You" : sender, msg);
+          if (!state.blocked.has(sender)) {
+            const msg = parts.slice(3).join("|");
+            appendChat(sender === effectiveName() ? "You" : sender, msg);
+          }
         }
         break;
       case "GAME_FINISHED":
@@ -532,39 +843,53 @@
     }
   }
 
+  function showBannerAlert(text) {
+    $("invite-toast-text").textContent = "⚠ " + text;
+    $("btn-invite-accept").classList.add("hidden");
+    $("invite-toast").classList.remove("hidden");
+    setTimeout(() => {
+      $("invite-toast").classList.add("hidden");
+      $("btn-invite-accept").classList.remove("hidden");
+    }, 3600);
+  }
+
   function renderOpenRooms(payload) {
     const box = $("open-rooms-list");
     if (!payload) {
-      box.innerHTML = `<div class="empty-msg">No open rooms right now. Create one!</div>`;
+      box.innerHTML = `<div class="empty-msg">No open rooms right now. Create one or click Quick Match!</div>`;
       return;
     }
     const items = payload.split("#").map((row) => {
-      const [id, name, host, count, max, status] = row.split(";");
-      return { id, name, host, count, max, status };
+      const [id, name, host, count, max, status, _gt, turnSec] = row.split(";");
+      return { id, name, host, count, max, status, turnSec: Number(turnSec || 30) };
     }).filter((r) => r.id && r.status === "WAITING");
 
     if (!items.length) {
-      box.innerHTML = `<div class="empty-msg">No waiting rooms available.</div>`;
+      box.innerHTML = `<div class="empty-msg">No waiting rooms available. Click ⚡ Quick Match!</div>`;
       return;
     }
     box.innerHTML = items.map((r) => `
       <div class="room-item">
         <div>
           <strong>${escapeHtml(r.name)} [${escapeHtml(r.id)}]</strong>
-          <small>Host: @${escapeHtml(r.host)} • ${r.count}/${r.max} players</small>
+          <small>Host: @${escapeHtml(r.host)} • ${r.count}/${r.max} players • ⏱ ${r.turnSec}s</small>
         </div>
-        <button class="btn btn-green btn-xs join-room-btn" data-id="${escapeHtml(r.id)}">Join</button>
+        <button class="btn btn-green btn-xs join-room-btn" data-id="${escapeHtml(r.id)}" data-turn="${r.turnSec}">Join</button>
       </div>
     `).join("");
 
     box.querySelectorAll(".join-room-btn").forEach((b) => {
-      b.onclick = () => sendWs("JOIN_ROOM", b.dataset.id);
+      b.onclick = () => {
+        state.currentRoomTurnDuration = Number(b.dataset.turn || 30);
+        sendWs("JOIN_ROOM", b.dataset.id);
+      };
     });
   }
 
   function renderWaitingRoom() {
     $("room-title").textContent = state.currentRoomName || "Waiting Room";
     $("room-code-display").textContent = state.currentRoomId || "------";
+    $("room-timer-badge").textContent = `⏱ ${state.currentRoomTurnDuration || 30}s`;
     const list = $("room-players-list");
     list.innerHTML = state.roomPlayers.map((p, idx) => `
       <div class="room-player-chip">
@@ -611,9 +936,9 @@
     state.hops = [];
     state.jumpsMap = new Map();
 
-    $("hud-mode-pill").textContent = `${players.length - 1} COMPUTER • ${state.aiDifficulty}`;
+    $("hud-mode-pill").textContent = `${players.length - 1} COMPUTER • ${state.aiDifficulty} • ${state.aiTurnDuration}s`;
     $("chat-history").innerHTML = "";
-    appendChat("Computer", `Match started (${state.aiDifficulty}). Good luck!`);
+    appendChat("Computer", `Match started (${state.aiDifficulty}, ${state.aiTurnDuration}s turns). Good luck!`);
     showView("view-game");
     renderPlayerCards();
     updateTurnHud();
@@ -632,7 +957,7 @@
     state.totalMoves = 0;
     state.gameStartMs = Date.now();
     state.players = [...state.roomPlayers];
-    $("hud-mode-pill").textContent = `ONLINE ROOM • ${state.currentRoomId}`;
+    $("hud-mode-pill").textContent = `ONLINE • ${state.currentRoomId} • ${state.currentRoomTurnDuration || 30}s`;
     $("chat-history").innerHTML = "";
     appendChat("System", "Online match started!");
     showView("view-game");
@@ -739,11 +1064,14 @@
 
   function resetTurnTimer() {
     if (state.turnInterval) clearInterval(state.turnInterval);
-    state.turnSeconds = 30;
+    state.turnSeconds = state.isAiMode ? state.aiTurnDuration : (state.currentRoomTurnDuration || 30);
     renderTurnTimerText();
     state.turnInterval = setInterval(() => {
       if (!state.isGameActive || state.isPaused) return;
       state.turnSeconds--;
+      if (state.turnSeconds <= 5 && state.turnSeconds > 0 && state.currentPlayer === effectiveName()) {
+        Sound.tickWarning();
+      }
       renderTurnTimerText();
       if (state.turnSeconds <= 0) {
         clearInterval(state.turnInterval);
@@ -781,6 +1109,7 @@
     $("go-title").style.color = won ? "#059669" : "#dc2626";
     $("go-subtitle").textContent = subtitle;
     $("go-stats").innerHTML = `Moves: <b>${state.totalMoves}</b> &nbsp;•&nbsp; Time: <b>${Math.floor(sec / 60)}m ${sec % 60}s</b><br>${statsSummaryHtml()}`;
+    $("btn-go-rematch").disabled = !state.isAiMode && state.roomPlayers.length < 2;
     openModal("modal-gameover");
   }
 
@@ -830,13 +1159,11 @@
     const human = effectiveName();
     const myGoal = countPiecesInTarget(state.board, state.players, human);
     const botGoal = countPiecesInTarget(state.board, state.players, state.players.find(isBot) || "Computer");
-    if (msg.includes("hi") || msg.includes("hello") || msg.includes("hey")) return `Hi ${human}! Good luck in the match!`;
+    if (msg.includes("hi") || msg.includes("hello") || msg.includes("hey")) return `Hi ${human}! Good luck!`;
     if (msg.includes("gg")) return "GG! Playing sharp out there.";
-    if (msg.includes("nice") || msg.includes("wow")) return "Thanks! Watch out for jump chains!";
-    if (msg.includes("hmm")) return "Thinking through the next chain jump?";
-    if (msg.includes("help") || msg.includes("hint")) return "Look for stepping stones across the center — tap HINT anytime!";
-    if (msg.includes("score") || msg.includes("win")) return `Score right now — You: ${myGoal}/10, Computer: ${botGoal}/10.`;
-    return `Got it! (${myGoal}/10 vs ${botGoal}/10 — keep hopping!)`;
+    if (msg.includes("nice") || msg.includes("gl")) return "Thanks! Watch out for jump chains!";
+    if (msg.includes("help") || msg.includes("hint")) return "Press H or tap HINT anytime!";
+    return `Score right now — You: ${myGoal}/10, Computer: ${botGoal}/10.`;
   }
 
   function sendChatMessage(text) {
@@ -849,6 +1176,18 @@
       }, 420);
     } else if (state.currentRoomId) {
       sendWs("CHAT", state.currentRoomId, clean);
+    }
+  }
+
+  function sendReaction(emoji) {
+    if (!state.isGameActive) return;
+    if (state.isAiMode) {
+      showReactionBurst("You", emoji);
+      setTimeout(() => {
+        if (state.isGameActive && state.isAiMode) showReactionBurst("Computer", emoji === "🔥" ? "😮" : "👏");
+      }, 500);
+    } else if (state.currentRoomId) {
+      sendWs("REACTION", state.currentRoomId, emoji);
     }
   }
 
@@ -914,10 +1253,10 @@
       ctx.lineTo(tips[1].x, tips[1].y);
       ctx.lineTo(tips[2].x, tips[2].y);
       ctx.closePath();
-      ctx.fillStyle = "rgba(255,255,255,0.42)";
+      ctx.fillStyle = state.theme === "dark" ? "rgba(56,189,248,0.14)" : "rgba(255,255,255,0.42)";
       ctx.fill();
       ctx.setLineDash([5, 5]);
-      ctx.strokeStyle = "rgba(2, 132, 199, 0.45)";
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
       ctx.lineWidth = 2;
       ctx.stroke();
       ctx.restore();
@@ -931,7 +1270,7 @@
       const key = `${r},${c}`;
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.r * 0.88, 0, Math.PI * 2);
-      ctx.fillStyle = options.preview ? "rgba(219, 244, 255, 0.85)" : "rgba(255,255,255,0.68)";
+      ctx.fillStyle = state.theme === "dark" ? "rgba(19, 49, 84, 0.72)" : (options.preview ? "rgba(219, 244, 255, 0.85)" : "rgba(255,255,255,0.68)");
       ctx.fill();
       ctx.strokeStyle = "rgba(56, 189, 248, 0.60)";
       ctx.lineWidth = 1.25;
@@ -940,12 +1279,12 @@
       if (hopSet.has(key)) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.r * 0.52, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(16, 185, 129, 0.72)";
+        ctx.fillStyle = "rgba(16, 185, 129, 0.78)";
         ctx.fill();
       } else if (jumpMap.has(key)) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.r * 0.56, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(245, 158, 11, 0.82)";
+        ctx.fillStyle = "rgba(245, 158, 11, 0.86)";
         ctx.fill();
       }
     }
@@ -1027,6 +1366,7 @@
   }
 
   $("game-board-canvas").addEventListener("click", (evt) => {
+    Sound.unlock();
     if (!state.isGameActive || state.isPaused || state.currentPlayer !== effectiveName()) return;
     const canvas = evt.currentTarget;
     const rect = canvas.getBoundingClientRect();
@@ -1089,19 +1429,56 @@
     $("ai-diff-hint").textContent = diffDesc[state.aiDifficulty] || "";
   }
 
+  function bindPillGroup(selector, onPick) {
+    document.querySelectorAll(selector).forEach((b) => {
+      b.onclick = () => {
+        document.querySelectorAll(selector).forEach((x) => x.classList.toggle("active", x === b));
+        onPick(b.dataset.val);
+      };
+    });
+  }
+
+  function triggerHint() {
+    if (!state.isGameActive || state.currentPlayer !== effectiveName()) return;
+    const best = findBestAiMove(effectiveName(), "HARD");
+    if (best) {
+      state.selectedCell = [best.fr, best.fc];
+      state.hops = getValidHops(state.board, best.fr, best.fc);
+      state.jumpsMap = getValidJumpsWithPaths(state.board, best.fr, best.fc);
+      $("east-status-msg").textContent = `Hint: (${best.fr},${best.fc}) -> (${best.tr},${best.tc})`;
+      Sound.select();
+      renderGameBoard();
+    }
+  }
+
+  function toggleTheme() {
+    state.theme = state.theme === "dark" ? "light" : "dark";
+    localStorage.setItem("cc_theme", state.theme);
+    $("set-dark-theme").checked = state.theme === "dark";
+    applyThemeAndScale();
+    if (state.activeView === "view-game") renderGameBoard();
+  }
+
   function init() {
+    applyThemeAndScale();
     refreshAccountHeader();
+    refreshProfileRankCard();
     startMenuRotation();
     connectWebSocket();
 
+    document.addEventListener("pointerdown", () => Sound.unlock(), { once: true });
+
     const savedUser = localStorage.getItem("cc_last_user");
     if (savedUser) $("login-user").value = savedUser;
+
+    $("btn-theme-toggle").onclick = toggleTheme;
 
     $("btn-account").onclick = () => {
       $("auth-guest-view").classList.add("hidden");
       $("auth-profile-view").classList.remove("hidden");
       $("profile-avatar-big").innerHTML = avatarSvg(state.avatarDp);
       $("profile-stats-box").innerHTML = statsSummaryHtml();
+      refreshProfileRankCard();
 
       if (state.username) {
         $("profile-card-title").textContent = "PLAYER ID CARD";
@@ -1115,12 +1492,7 @@
         $("profile-username").textContent = state.guestId;
         $("profile-verified-badge").textContent = "● Guest ID Mode";
         $("btn-logout").classList.add("hidden");
-        // While actively playing as guest, show Guest ID Mode only (no Login/Register prompts mid-game)
-        if (state.isGameActive) {
-          $("btn-open-login-form").classList.add("hidden");
-        } else {
-          $("btn-open-login-form").classList.remove("hidden");
-        }
+        $("btn-open-login-form").classList.toggle("hidden", state.isGameActive);
       }
       openModal("modal-auth");
     };
@@ -1158,7 +1530,9 @@
         state.avatarDp = btn.dataset.dp;
         localStorage.setItem("cc_avatar_dp", state.avatarDp);
         refreshAccountHeader();
-        if (state.username) $("profile-avatar-big").innerHTML = avatarSvg(state.avatarDp);
+        if (state.username || !$("auth-profile-view").classList.contains("hidden")) {
+          $("profile-avatar-big").innerHTML = avatarSvg(state.avatarDp);
+        }
       };
     });
 
@@ -1187,7 +1561,7 @@
     $("btn-continue-guest").onclick = closeModals;
     $("btn-logout").onclick = () => { sendWs("LOGOUT"); closeModals(); };
 
-    // Desktop-matching Menu -> Mode -> Setup / Lobby flow
+    // Navigation & Lobby Actions
     $("btn-play-now").onclick = () => showView("view-play-menu");
     $("btn-mode-back").onclick = () => showView("view-menu");
     $("btn-go-ai").onclick = () => { updateSetupHints(); showView("view-ai-setup"); };
@@ -1198,15 +1572,19 @@
       ensureOnlineSession(() => {
         $("create-room-name").value = `${effectiveName()}'s Room`;
         sendWs("LIST_ROOMS");
+        sendWs("LOBBY");
         showView("view-lobby");
       });
     };
     $("btn-lobby-back").onclick = () => showView("view-play-menu");
-    $("btn-refresh-rooms").onclick = () => sendWs("LIST_ROOMS");
+    $("btn-refresh-rooms").onclick = () => { sendWs("LIST_ROOMS"); sendWs("LOBBY"); };
+    $("btn-quick-match").onclick = () => {
+      ensureOnlineSession(() => sendWs("QUICK_MATCH", String(state.onlineTurnDuration)));
+    };
     $("btn-create-room").onclick = () => {
       const name = $("create-room-name").value.trim() || `${effectiveName()}'s Room`;
-      if (name.includes("|") || name.includes(";")) { alert("Room name cannot contain '|' or ';'."); return; }
-      sendWs("CREATE_ROOM", "CHINESE_CHECKERS", String(state.onlinePlayersCount), name);
+      if (name.includes("|") || name.includes(";")) { showBannerAlert("Room name cannot contain '|' or ';'."); return; }
+      sendWs("CREATE_ROOM", "CHINESE_CHECKERS", String(state.onlinePlayersCount), name, String(state.onlineTurnDuration));
     };
     $("btn-join-code").onclick = () => {
       const code = $("join-room-code").value.trim();
@@ -1220,26 +1598,11 @@
     $("btn-start-online").onclick = () => sendWs("START_ROOM", state.currentRoomId);
     $("btn-leave-room").onclick = () => sendWs("LEAVE_ROOM", state.currentRoomId);
 
-    document.querySelectorAll("#ai-player-pills .choice-pill").forEach((b) => {
-      b.onclick = () => {
-        state.aiPlayersCount = Number(b.dataset.val);
-        document.querySelectorAll("#ai-player-pills .choice-pill").forEach((x) => x.classList.toggle("active", x === b));
-        updateSetupHints();
-      };
-    });
-    document.querySelectorAll("#ai-diff-pills .choice-pill").forEach((b) => {
-      b.onclick = () => {
-        state.aiDifficulty = b.dataset.val;
-        document.querySelectorAll("#ai-diff-pills .choice-pill").forEach((x) => x.classList.toggle("active", x === b));
-        updateSetupHints();
-      };
-    });
-    document.querySelectorAll("#online-player-pills .choice-pill").forEach((b) => {
-      b.onclick = () => {
-        state.onlinePlayersCount = Number(b.dataset.val);
-        document.querySelectorAll("#online-player-pills .choice-pill").forEach((x) => x.classList.toggle("active", x === b));
-      };
-    });
+    bindPillGroup("#ai-player-pills .choice-pill", (v) => { state.aiPlayersCount = Number(v); updateSetupHints(); });
+    bindPillGroup("#ai-diff-pills .choice-pill", (v) => { state.aiDifficulty = v; updateSetupHints(); });
+    bindPillGroup("#ai-timer-pills .choice-pill", (v) => { state.aiTurnDuration = Number(v); });
+    bindPillGroup("#online-player-pills .choice-pill", (v) => { state.onlinePlayersCount = Number(v); });
+    bindPillGroup("#online-timer-pills .choice-pill", (v) => { state.onlineTurnDuration = Number(v); });
 
     const openLb = () => {
       refreshLeaderboardModal();
@@ -1258,36 +1621,58 @@
       if (state.username) sendWs("GET_STATS");
     };
 
+    const openPlayers = () => {
+      refreshPlayersModal();
+      openModal("modal-players");
+      ensureOnlineSession(() => sendWs("LOBBY"));
+    };
+    $("btn-top-players").onclick = openPlayers;
+    $("btn-lobby-players").onclick = openPlayers;
+    $("btn-room-invite-modal").onclick = openPlayers;
+    $("btn-players-refresh").onclick = () => sendWs("LOBBY");
+
+    $("btn-invite-accept").onclick = () => {
+      const inv = state.pendingInvite;
+      $("invite-toast").classList.add("hidden");
+      if (!inv) return;
+      ensureOnlineSession(() => sendWs("JOIN_ROOM", inv.roomId));
+    };
+    $("btn-invite-dismiss").onclick = () => { $("invite-toast").classList.add("hidden"); };
+
     const openSettings = () => {
       $("set-sfx").checked = Sound.sfx;
       $("set-ambience").checked = Sound.ambience;
       $("set-vol").value = Sound.vol;
       $("set-vol-val").textContent = `${Sound.vol}%`;
+      $("set-scale").value = state.uiScale;
+      $("set-scale-val").textContent = `${state.uiScale}%`;
+      $("set-dark-theme").checked = state.theme === "dark";
       openModal("modal-settings");
     };
     $("btn-go-settings").onclick = openSettings;
     $("btn-conn-status").onclick = () => connectWebSocket();
     $("btn-pause-settings").onclick = openSettings;
     $("set-vol").oninput = (e) => { $("set-vol-val").textContent = `${e.target.value}%`; };
+    $("set-scale").oninput = (e) => { $("set-scale-val").textContent = `${e.target.value}%`; };
     $("btn-test-sfx").onclick = () => Sound.test(Number($("set-vol").value));
     $("btn-save-settings").onclick = () => {
       Sound.configure($("set-sfx").checked, $("set-ambience").checked, Number($("set-vol").value));
+      state.uiScale = Number($("set-scale").value);
+      localStorage.setItem("cc_ui_scale", String(state.uiScale));
+      state.theme = $("set-dark-theme").checked ? "dark" : "light";
+      localStorage.setItem("cc_theme", state.theme);
+      applyThemeAndScale();
       closeModals();
     };
-    $("btn-go-rules").onclick = () => openModal("modal-rules");
 
-    $("btn-hint").onclick = () => {
-      if (!state.isGameActive || state.currentPlayer !== effectiveName()) return;
-      const best = findBestAiMove(effectiveName(), "HARD");
-      if (best) {
-        state.selectedCell = [best.fr, best.fc];
-        state.hops = getValidHops(state.board, best.fr, best.fc);
-        state.jumpsMap = getValidJumpsWithPaths(state.board, best.fr, best.fc);
-        $("east-status-msg").textContent = `Hint: (${best.fr},${best.fc}) -> (${best.tr},${best.tc})`;
-        Sound.select();
-        renderGameBoard();
-      }
+    $("btn-go-rules").onclick = () => openModal("modal-rules");
+    $("btn-open-tutorial").onclick = () => openModal("modal-tutorial");
+    $("btn-tutorial-done").onclick = () => {
+      localStorage.setItem("cc_tutorial_seen", "1");
+      closeModals();
     };
+
+    $("btn-hint").onclick = triggerHint;
     $("btn-pause").onclick = () => {
       if (!state.isGameActive) return;
       if (state.isAiMode) {
@@ -1314,16 +1699,55 @@
     $("btn-exit-game").onclick = exitToMenu;
     $("btn-pause-exit").onclick = exitToMenu;
     $("btn-go-menu").onclick = exitToMenu;
-    $("btn-go-again").onclick = () => {
+    $("btn-go-rematch").onclick = () => {
       closeModals();
-      if (state.isAiMode) startAiGame();
-      else showView("view-lobby");
+      Sound.rematch();
+      if (state.isAiMode) {
+        startAiGame();
+      } else if (state.currentRoomId) {
+        sendWs("REMATCH", state.currentRoomId);
+      } else {
+        showView("view-lobby");
+      }
     };
 
+    document.querySelectorAll(".react-chip").forEach((b) => { b.onclick = () => sendReaction(b.dataset.emoji); });
     document.querySelectorAll(".emote-chip").forEach((b) => { b.onclick = () => sendChatMessage(b.dataset.msg); });
     $("btn-chat-send").onclick = () => { sendChatMessage($("chat-input").value); $("chat-input").value = ""; };
     $("chat-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("btn-chat-send").click(); } });
     document.querySelectorAll("[data-close]").forEach((btn) => { btn.onclick = closeModals; });
+
+    // Global Keyboard Shortcuts (H Hint, P Pause, M Mute, T Theme, / Chat, Esc Close)
+    document.addEventListener("keydown", (e) => {
+      const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : "";
+      if (tag === "INPUT" || tag === "TEXTAREA") {
+        if (e.key === "Escape") e.target.blur();
+        return;
+      }
+      if (e.key === "Escape") {
+        if (!$("modal-backdrop").classList.contains("hidden")) closeModals();
+        else if (state.selectedCell) { state.selectedCell = null; state.hops = []; state.jumpsMap = new Map(); renderGameBoard(); }
+      } else if (e.key === "h" || e.key === "H") {
+        triggerHint();
+      } else if (e.key === "p" || e.key === "P") {
+        if (state.isGameActive) $("btn-pause").click();
+      } else if (e.key === "m" || e.key === "M") {
+        Sound.configure(!Sound.sfx, Sound.ambience, Sound.vol);
+      } else if (e.key === "t" || e.key === "T") {
+        toggleTheme();
+      } else if (e.key === "/" && state.activeView === "view-game") {
+        e.preventDefault();
+        $("chat-input").focus();
+      }
+    });
+
+    if (!localStorage.getItem("cc_tutorial_seen")) {
+      setTimeout(() => {
+        if (state.activeView === "view-menu" && $("modal-backdrop").classList.contains("hidden")) {
+          openModal("modal-tutorial");
+        }
+      }, 450);
+    }
   }
 
   window.addEventListener("DOMContentLoaded", init);

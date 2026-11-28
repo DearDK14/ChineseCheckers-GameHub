@@ -159,6 +159,21 @@ public class WebGatewayServer {
                 return;
             }
 
+            if ("/api/metrics".equals(path)) {
+                byte[] json = serverManager.getMonitoringSnapshotJson().getBytes(StandardCharsets.UTF_8);
+                sendHttpHeaders(out, "200 OK", "application/json; charset=utf-8", json.length);
+                if (!"HEAD".equals(method)) {
+                    out.write(json);
+                }
+                out.flush();
+                return;
+            }
+
+            if ("/dashboard".equals(path)) {
+                serveStaticFile(out, "/dashboard.html", "HEAD".equals(method));
+                return;
+            }
+
             serveStaticFile(out, path, "HEAD".equals(method));
         } catch (IOException ignored) {
         } finally {

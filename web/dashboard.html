@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chinese Checkers — Live Server Monitor</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <style>
+    .dash-wrap { width: 100%; max-width: 1080px; margin: 18px auto 36px; padding: 0 16px; position: relative; z-index: 2; }
+    .dash-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+    .dash-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .kpi-card { background: var(--card-bg); border: 2px solid var(--card-border); border-radius: 18px; padding: 14px 16px; box-shadow: 0 8px 20px rgba(2,132,199,0.14); }
+    .kpi-label { font-size: 11px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
+    .kpi-val { font-size: 28px; font-weight: 900; color: var(--azure); margin-top: 4px; }
+    .dash-grid { display: grid; grid-template-columns: 1fr 1.3fr; gap: 16px; }
+    .dash-list { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto; }
+    .dash-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 12px; background: rgba(255,255,255,0.75); border: 1.2px solid var(--soft-border); font-size: 13px; }
+    [data-theme="dark"] .dash-row { background: rgba(15, 36, 58, 0.85); }
+    @media (max-width: 780px) { .dash-grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="ocean-bg">
+    <div class="ocean-rays"></div>
+    <header class="topbar">
+      <a href="/" class="icon-pill" style="text-decoration:none">← Back to GameHub</a>
+      <div class="topbar-right">
+        <button id="btn-dash-theme" class="icon-pill" title="Toggle Light / Dark Ocean">🌙</button>
+        <span id="dash-health" class="conn-badge online">● SERVER OK</span>
+      </div>
+    </header>
+
+    <div class="dash-wrap">
+      <div class="water-card">
+        <div class="dash-head">
+          <div>
+            <h1 class="card-title left" style="margin:0">📡 SERVER MONITORING DASHBOARD</h1>
+            <p class="card-sub left" style="margin:4px 0 0">Real-time connections, active rooms, ongoing matches, and ELO rankings</p>
+          </div>
+          <button id="btn-dash-refresh" class="btn btn-azure btn-sm">🔄 Refresh Now</button>
+        </div>
+
+        <div class="dash-kpis">
+          <div class="kpi-card"><div class="kpi-label">Uptime</div><div id="kpi-uptime" class="kpi-val">0s</div></div>
+          <div class="kpi-card"><div class="kpi-label">Socket Clients</div><div id="kpi-clients" class="kpi-val">0</div></div>
+          <div class="kpi-card"><div class="kpi-label">Online Players</div><div id="kpi-players" class="kpi-val">0</div></div>
+          <div class="kpi-card"><div class="kpi-label">Active Rooms</div><div id="kpi-rooms" class="kpi-val">0</div></div>
+          <div class="kpi-card"><div class="kpi-label">Live Games</div><div id="kpi-games" class="kpi-val">0</div></div>
+        </div>
+
+        <div class="dash-grid">
+          <div class="sub-card">
+            <h3>👥 Connected Players</h3>
+            <div id="dash-users" class="dash-list"><div class="empty-msg">No players logged in</div></div>
+          </div>
+          <div class="sub-card">
+            <h3>🏠 Rooms &amp; Turn Timers</h3>
+            <div id="dash-rooms" class="dash-list"><div class="empty-msg">No active rooms</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const theme = localStorage.getItem("cc_theme") || "light";
+      document.documentElement.setAttribute("data-theme", theme);
+      const tBtn = document.getElementById("btn-dash-theme");
+      tBtn.textContent = theme === "dark" ? "☀️" : "🌙";
+      tBtn.onclick = () => {
+        const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+        document.documentElement.setAttribute("data-theme", next);
+        localStorage.setItem("cc_theme", next);
+        tBtn.textContent = next === "dark" ? "☀️" : "🌙";
+      };
+
+      const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+      const fmtUptime = (s) => {
+        const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+        return h > 0 ? `${h}h ${m}m` : (m > 0 ? `${m}m ${r}s` : `${r}s`);
+      };
+
+      async function poll() {
+        try {
+          const res = await fetch("/api/metrics", { cache: "no-store" });
+          const data = await res.json();
+          document.getElementById("dash-health").textContent = "● LIVE";
+          document.getElementById("dash-health").className = "conn-badge online";
+          document.getElementById("kpi-uptime").textContent = fmtUptime(data.uptimeSeconds || 0);
+          document.getElementById("kpi-clients").textContent = String(data.clients ?? 0);
+          document.getElementById("kpi-players").textContent = String(data.onlinePlayers ?? 0);
+          document.getElementById("kpi-rooms").textContent = String(data.rooms ?? 0);
+          document.getElementById("kpi-games").textContent = String(data.games ?? 0);
+
+          const users = data.onlineUsers || [];
+          document.getElementById("dash-users").innerHTML = users.length
+            ? users.map((u) => `<div class="dash-row"><strong>@${esc(u.username)}</strong><span>${esc(u.tier || "Silver")} • ${u.elo ?? 1000} ELO</span></div>`).join("")
+            : `<div class="empty-msg">No players online</div>`;
+
+          const rooms = data.roomList || [];
+          document.getElementById("dash-rooms").innerHTML = rooms.length
+            ? rooms.map((r) => `<div class="dash-row"><div><strong>${esc(r.roomName)}</strong><small style="display:block;color:var(--muted)">Code: ${esc(r.roomId)} • Host: @${esc(r.host)}</small></div><span>${esc(r.status)} • ${r.playerCount}/${r.maxPlayers} • ${r.turnSeconds}s</span></div>`).join("")
+            : `<div class="empty-msg">No active rooms</div>`;
+        } catch (err) {
+          document.getElementById("dash-health").textContent = "● UNREACHABLE";
+          document.getElementById("dash-health").className = "conn-badge offline";
+        }
+      }
+
+      document.getElementById("btn-dash-refresh").onclick = poll;
+      poll();
+      setInterval(poll, 3000);
+    })();
+  </script>
+</body>
+</html>

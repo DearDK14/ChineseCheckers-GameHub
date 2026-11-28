@@ -6,6 +6,8 @@ import java.util.List;
 
 public class GameRoom {
 
+    public static final int DEFAULT_TURN_SECONDS = 30;
+
     public enum RoomStatus {
         WAITING,
         STARTING,
@@ -19,6 +21,7 @@ public class GameRoom {
     private final String host;
     private final String gameType;
     private final int maxPlayers;
+    private final int turnSeconds;
 
     private final List<String> players;
 
@@ -30,7 +33,7 @@ public class GameRoom {
             String gameType,
             int maxPlayers) {
 
-        this(roomId, host, gameType, maxPlayers, roomId);
+        this(roomId, host, gameType, maxPlayers, roomId, DEFAULT_TURN_SECONDS);
     }
 
     public GameRoom(
@@ -40,11 +43,23 @@ public class GameRoom {
             int maxPlayers,
             String roomName) {
 
+        this(roomId, host, gameType, maxPlayers, roomName, DEFAULT_TURN_SECONDS);
+    }
+
+    public GameRoom(
+            String roomId,
+            String host,
+            String gameType,
+            int maxPlayers,
+            String roomName,
+            int turnSeconds) {
+
         this.roomId = roomId;
         this.roomName = (roomName == null || roomName.isBlank()) ? roomId : roomName.trim();
         this.host = host;
         this.gameType = gameType;
         this.maxPlayers = maxPlayers;
+        this.turnSeconds = normalizeTurnSeconds(turnSeconds);
 
         players = Collections.synchronizedList(
                 new ArrayList<>()
@@ -53,6 +68,13 @@ public class GameRoom {
         status = RoomStatus.WAITING;
 
         players.add(host);
+    }
+
+    public static int normalizeTurnSeconds(int rawSeconds) {
+        if (rawSeconds <= 0) {
+            return DEFAULT_TURN_SECONDS;
+        }
+        return Math.max(10, Math.min(120, rawSeconds));
     }
 
     public synchronized boolean addPlayer(
@@ -123,6 +145,18 @@ public class GameRoom {
         return true;
     }
 
+    /**
+     * Resets a completed or active room with >= 2 seated players into PLAYING status
+     * for a rematch using the exact same roster and turn timer configuration.
+     */
+    public synchronized boolean restartForRematch() {
+        if (players.size() < 2 || status == RoomStatus.CLOSED) {
+            return false;
+        }
+        status = RoomStatus.PLAYING;
+        return true;
+    }
+
     public synchronized void setStarting() {
 
         if (status == RoomStatus.WAITING) {
@@ -164,6 +198,11 @@ public class GameRoom {
     public int getMaxPlayers() {
 
         return maxPlayers;
+    }
+
+    public int getTurnSeconds() {
+
+        return turnSeconds;
     }
 
     public synchronized RoomStatus getStatus() {

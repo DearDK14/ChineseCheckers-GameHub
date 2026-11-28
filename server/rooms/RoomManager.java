@@ -17,7 +17,7 @@ public class RoomManager {
             String gameType,
             int maxPlayers) {
 
-        return createRoom(host, gameType, maxPlayers, null);
+        return createRoom(host, gameType, maxPlayers, null, GameRoom.DEFAULT_TURN_SECONDS);
     }
 
     public GameRoom createRoom(
@@ -25,6 +25,16 @@ public class RoomManager {
             String gameType,
             int maxPlayers,
             String roomName) {
+
+        return createRoom(host, gameType, maxPlayers, roomName, GameRoom.DEFAULT_TURN_SECONDS);
+    }
+
+    public GameRoom createRoom(
+            String host,
+            String gameType,
+            int maxPlayers,
+            String roomName,
+            int turnSeconds) {
 
         if (host == null ||
             host.isBlank() ||
@@ -44,7 +54,8 @@ public class RoomManager {
                 host,
                 gameType,
                 maxPlayers,
-                roomName
+                roomName,
+                turnSeconds
         );
 
         rooms.put(roomId, room);
@@ -119,6 +130,18 @@ public class RoomManager {
         }
 
         return room.startGame();
+    }
+
+    public GameRoom findAvailableRoom(String gameType, String excludeUsername) {
+        for (GameRoom room : rooms.values()) {
+            if (room.getStatus() == GameRoom.RoomStatus.WAITING
+                    && !room.isFull()
+                    && (gameType == null || gameType.equalsIgnoreCase(room.getGameType()))
+                    && (excludeUsername == null || !room.containsPlayer(excludeUsername))) {
+                return room;
+            }
+        }
+        return null;
     }
 
     public boolean roomExists(String roomId) {

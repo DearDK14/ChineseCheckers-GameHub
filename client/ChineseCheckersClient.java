@@ -182,8 +182,10 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
     private int aiThinkingDotCount = 0;
     private Timer aiDelayTimer;
 
-    // ---- 30-Second Turn Timer & Game Time State ----
+    // ---- Turn Timer & Game Time State ----
     private static final int TURN_TIME_LIMIT_SECONDS = 30;
+    private int selectedTurnSeconds = TURN_TIME_LIMIT_SECONDS;
+    private int activeTurnTimeLimitSeconds = TURN_TIME_LIMIT_SECONDS;
     private int turnSecondsRemaining = TURN_TIME_LIMIT_SECONDS;
     private Timer turnCountdownTimer;
     private long gameStartTimeMillis = 0;
@@ -317,6 +319,11 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
     private int aiMatchGames = loadIntStat(PREF_AI_GAMES);
     private int onlineMatchWins = 0;
     private int onlineMatchGames = 0;
+    private int onlineElo = 1000;
+    private int onlineXp = 0;
+    private int onlineLevel = 1;
+    private String onlineTier = "Silver";
+    private String onlineAchievementsCsv = "Rookie Explorer";
     private final List<String[]> leaderboardRows = new ArrayList<>();
     private JPanel activeLeaderboardListPanel;
     private JLabel activeLeaderboardMyStatsLabel;
@@ -387,6 +394,32 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         BubbleOverlay glassBubbles = new BubbleOverlay();
         setGlassPane(glassBubbles);
         glassBubbles.setVisible(true);
+
+        // Global Keyboard Shortcuts (H Hint, P Pause, M Mute SFX/Music)
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(evt -> {
+            if (evt.getID() != KeyEvent.KEY_PRESSED) {
+                return false;
+            }
+            Component owner = evt.getComponent();
+            if (owner instanceof javax.swing.text.JTextComponent) {
+                return false;
+            }
+            int code = evt.getKeyCode();
+            if (code == KeyEvent.VK_H && isGameActive) {
+                onHintClicked();
+                return true;
+            }
+            if (code == KeyEvent.VK_P && isGameActive) {
+                onPauseClicked();
+                return true;
+            }
+            if (code == KeyEvent.VK_M) {
+                SoundEngine.configure(!SoundEngine.isSfxEnabled(), SoundEngine.isMusicEnabled(), SoundEngine.getVolume());
+                setStatus(SoundEngine.isSfxEnabled() ? "Audio unmuted." : "Audio muted (M).");
+                return true;
+            }
+            return false;
+        });
 
         // Open directly on Main Menu (Splash screen removed per user request)
         cardLayout.show(cards, MAIN_MENU);
@@ -512,14 +545,21 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
     private String formatMyStatsSummaryHtml() {
         int onlinePct = onlineMatchGames > 0 ? (int) Math.round((onlineMatchWins * 100.0) / onlineMatchGames) : 0;
+        int onlineLosses = Math.max(0, onlineMatchGames - onlineMatchWins);
         int aiPct = aiMatchGames > 0 ? (int) Math.round((aiMatchWins * 100.0) / aiMatchGames) : 0;
         String onlineText = (myUsername != null && !myUsername.isBlank())
-                ? String.format("<b>%d</b> Wins / %d Games (%d%%)", onlineMatchWins, onlineMatchGames, onlinePct)
+                ? String.format("<b>%dW-%dL</b> / %dG (%d%%) • %s (%d ELO • Lv.%d)",
+                        onlineMatchWins, onlineLosses, onlineMatchGames, onlinePct,
+                        onlineTier, onlineElo, onlineLevel)
                 : "Sign in with a Player ID to track Online Ranks";
         String aiText = String.format("<b>%d</b> Wins / %d Games (%d%%)", aiMatchWins, aiMatchGames, aiPct);
+        String achLine = (myUsername != null && !myUsername.isBlank())
+                ? "<br><span style='color:#D97706;font-size:11px;'>Badges: " + onlineAchievementsCsv.replace(",", " • ") + "</span>"
+                : "";
         return "<html><div style='text-align:center;'>"
                 + "<span style='color:#0284C7;'>Online:</span>&nbsp;&nbsp;" + onlineText + "<br>"
                 + "<span style='color:#059669;'>VS Computer:</span>&nbsp;&nbsp;" + aiText
+                + achLine
                 + "</div></html>";
     }
 
@@ -556,6 +596,8 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                 String uname = rowData[0];
                 int wins = Integer.parseInt(rowData[1]);
                 int games = Integer.parseInt(rowData[2]);
+                String elo = rowData.length > 3 ? rowData[3] : "1000";
+                String tier = rowData.length > 4 ? rowData[4] : "Silver";
                 int pct = games > 0 ? (int) Math.round((wins * 100.0) / games) : 0;
                 boolean isMe = uname.equals(myUsername);
                 final int rank = i + 1;
@@ -586,12 +628,12 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                 rankLbl.setPreferredSize(new Dimension(54, 24));
                 rowCard.add(rankLbl, BorderLayout.WEST);
 
-                JLabel nameLbl = new JLabel("@" + uname + (isMe ? " (You)" : ""));
+                JLabel nameLbl = new JLabel("@" + uname + (isMe ? " (You)" : "") + "  [" + tier + "]");
                 nameLbl.setFont(new Font("SansSerif", Font.BOLD, 13));
                 nameLbl.setForeground(isMe ? CANDY_PURPLE : TEXT);
                 rowCard.add(nameLbl, BorderLayout.CENTER);
 
-                JLabel statsLbl = new JLabel(String.format("%d W / %d G (%d%%)", wins, games, pct));
+                JLabel statsLbl = new JLabel(String.format("%s ELO • %dW/%dG (%d%%)", elo, wins, games, pct));
                 statsLbl.setFont(new Font("SansSerif", Font.BOLD, 12));
                 statsLbl.setForeground(CANDY_GREEN);
                 rowCard.add(statsLbl, BorderLayout.EAST);
@@ -3819,7 +3861,37 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         backBtn.addActionListener(e -> cardLayout.show(cards, PLAY_MENU));
         centerCol.add(backBtn);
 
-        centerCol.add(Box.createVerticalStrut(16));
+        centerCol.add(Box.createVerticalStrut(10));
+
+        JLabel timerHdr = new JLabel("⏱ TURN TIMER", SwingConstants.CENTER);
+        timerHdr.setFont(new Font("SansSerif", Font.BOLD, 11));
+        timerHdr.setForeground(CANDY_PURPLE);
+        timerHdr.setAlignmentX(Component.CENTER_ALIGNMENT);
+        centerCol.add(timerHdr);
+        centerCol.add(Box.createVerticalStrut(4));
+
+        JPanel timerRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 0));
+        timerRow.setOpaque(false);
+        timerRow.setMaximumSize(new Dimension(210, 36));
+        int[] timerChoices = {15, 30, 60};
+        SelectableGameButton[] tBtns = new SelectableGameButton[3];
+        for (int i = 0; i < timerChoices.length; i++) {
+            final int sec = timerChoices[i];
+            final int tIdx = i;
+            tBtns[i] = new SelectableGameButton(sec + "s", sec == selectedTurnSeconds, CANDY_CYAN, CYAN_HOVER, 56, 30);
+            tBtns[i].setFont(new Font("SansSerif", Font.BOLD, 11));
+            tBtns[i].addActionListener(e -> {
+                selectedTurnSeconds = sec;
+                for (int j = 0; j < tBtns.length; j++) {
+                    tBtns[j].setSelectedState(j == tIdx);
+                }
+                updateConfigSummaryText();
+            });
+            timerRow.add(tBtns[i]);
+        }
+        centerCol.add(timerRow);
+
+        centerCol.add(Box.createVerticalStrut(10));
 
         configSummaryLabel.setFont(new Font("SansSerif", Font.BOLD, 12));
         configSummaryLabel.setForeground(TEXT);
@@ -3841,7 +3913,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
     private void updateConfigSummaryText() {
         int bots = selectedPlayerCount - 1;
         String pText = bots == 1 ? "1 Computer (2P)" : (bots + " Computers (" + selectedPlayerCount + "P)");
-        configSummaryLabel.setText("<html><center style='color:#475569;'><b>SELECTED:</b><br><span style='color:#8E44E8;'>" + pText + "</span> • <span style='color:#FF8A00;'>" + selectedDifficulty + "</span></center></html>");
+        configSummaryLabel.setText("<html><center style='color:#475569;'><b>SELECTED:</b><br><span style='color:#8E44E8;'>" + pText + "</span> • <span style='color:#FF8A00;'>" + selectedDifficulty + "</span> • <span style='color:#0284C7;'>" + selectedTurnSeconds + "s</span></center></html>");
     }
 
     private void selectDifficulty(String diff) {
@@ -3954,7 +4026,8 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         }
 
         currentActivePlayerName = activePlayer;
-        turnSecondsRemaining = TURN_TIME_LIMIT_SECONDS;
+        int configured = isAiMode ? selectedTurnSeconds : activeTurnTimeLimitSeconds;
+        turnSecondsRemaining = (configured >= 10 && configured <= 120) ? configured : TURN_TIME_LIMIT_SECONDS;
         updateTimerDisplay();
         if (!isGamePaused) {
             resumeTurnTimerWithoutReset();
@@ -3974,6 +4047,11 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             }
 
             turnSecondsRemaining--;
+            String localName = (myUsername != null && !myUsername.isBlank()) ? myUsername : currentGuestId;
+            if (turnSecondsRemaining > 0 && turnSecondsRemaining <= 5
+                    && (currentActivePlayerName.equals("You") || currentActivePlayerName.equals(localName))) {
+                SoundEngine.playTickWarning();
+            }
             updateTimerDisplay();
 
             if (turnSecondsRemaining <= 0) {
@@ -4570,18 +4648,24 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         btnRow.setOpaque(false);
         btnRow.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        // PLAY AGAIN -> Green #45C85A (Width 160 prevents 'PLAY AGA...' cutoff!)
-        JButton playAgainBtn = createGameButton("▶ PLAY AGAIN", CANDY_GREEN, GREEN_HOVER, 160, 44);
+        // PLAY AGAIN / REMATCH -> Green #45C85A
+        String rematchText = (isAiMode || (currentRoomId != null && currentRoomPlayers.size() >= 2)) ? "🔄 REMATCH" : "▶ LOBBY";
+        JButton playAgainBtn = createGameButton(rematchText, CANDY_GREEN, GREEN_HOVER, 155, 44);
         playAgainBtn.addActionListener(e -> {
             dialog.dispose();
             if (confetti != null) confetti.stop();
             bgPanel.stopTimer();
+            SoundEngine.playRematch();
             if (isAiMode) {
                 startAiGame(aiDifficulty);
             } else {
                 if (currentRoomId != null && client != null && client.isConnected()) {
-                    client.send("LOBBY");
-                    cardLayout.show(cards, LOBBY);
+                    if (currentRoomPlayers.size() >= 2) {
+                        client.send("REMATCH", currentRoomId);
+                    } else {
+                        client.send("LOBBY");
+                        cardLayout.show(cards, LOBBY);
+                    }
                 } else {
                     cardLayout.show(cards, MAIN_MENU);
                 }
@@ -4782,13 +4866,19 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
     }
 
     private void sendQuickEmote(String emote) {
+        boolean isEmojiReaction = "👏".equals(emote) || "🔥".equals(emote)
+                || "😮".equals(emote) || "🤔".equals(emote)
+                || "👋".equals(emote) || "🏆".equals(emote);
         if (!isAiMode && currentRoomId != null && client != null && client.isConnected()) {
-            client.send("CHAT", currentRoomId, emote);
-            setStatus("Sent emote: " + emote);
+            client.send(isEmojiReaction ? "REACTION" : "CHAT", currentRoomId, emote);
+            setStatus("Sent: " + emote);
         } else {
-            setStatus("Emote: " + emote);
+            if (isEmojiReaction) {
+                SoundEngine.playReaction();
+            }
+            setStatus("Reaction: " + emote);
             appendChatMessage("You", emote);
-            if (isAiMode) {
+            if (isAiMode && !isEmojiReaction) {
                 triggerAiChatReply(emote, 700);
             }
         }
@@ -6060,8 +6150,8 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
         ChineseCheckersCardPanel card = new ChineseCheckersCardPanel();
         card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.setPreferredSize(new Dimension(480, 420));
-        card.setMaximumSize(new Dimension(500, 440));
+        card.setPreferredSize(new Dimension(480, 465));
+        card.setMaximumSize(new Dimension(500, 485));
         card.setBorder(BorderFactory.createEmptyBorder(20, 24, 18, 24));
 
         JLabel titleLbl = new JLabel("CHOOSE YOUR AVATAR DP");
@@ -6750,10 +6840,24 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         idBadge.add(lobbyConnectionLabel);
         card.add(idBadge);
 
-        card.add(Box.createVerticalStrut(16));
+        card.add(Box.createVerticalStrut(12));
+
+        // ⚡ QUICK MATCH BUTTON
+        JButton quickMatchBtn = createGameButton("⚡   QUICK MATCH", CANDY_GREEN, GREEN_HOVER, 340, 44);
+        quickMatchBtn.setFont(new Font("SansSerif", Font.BOLD, 15));
+        quickMatchBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
+        quickMatchBtn.setToolTipText("Join an open room or start a 2-player match instantly");
+        quickMatchBtn.addActionListener(e -> {
+            if (client != null && client.isConnected()) {
+                client.send("QUICK_MATCH", String.valueOf(selectedTurnSeconds));
+            }
+        });
+        card.add(quickMatchBtn);
+
+        card.add(Box.createVerticalStrut(10));
 
         // 5. BUTTON 1: CREATE ROOM
-        JButton createBtn = createGameButton("🏠   CREATE ROOM", CANDY_PURPLE, PURPLE_HOVER, 340, 46);
+        JButton createBtn = createGameButton("🏠   CREATE ROOM", CANDY_PURPLE, PURPLE_HOVER, 340, 44);
         createBtn.setFont(new Font("SansSerif", Font.BOLD, 15));
         createBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
         createBtn.setToolTipText("Host a new game and get a Room Code to invite friends");
@@ -6834,8 +6938,8 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
         ChineseCheckersCardPanel card = new ChineseCheckersCardPanel();
         card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.setPreferredSize(new Dimension(480, 420));
-        card.setMaximumSize(new Dimension(500, 440));
+        card.setPreferredSize(new Dimension(480, 465));
+        card.setMaximumSize(new Dimension(500, 485));
         card.setBorder(BorderFactory.createEmptyBorder(22, 28, 20, 28));
 
         // Header Title & Subtitle (No logo, No marbles, No infoBox per user request)
@@ -6957,7 +7061,34 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         countPanel.add(countBtnRow);
         card.add(countPanel);
 
-        card.add(Box.createVerticalStrut(18));
+        card.add(Box.createVerticalStrut(10));
+
+        // Turn Timer Selection (15s / 30s / 60s)
+        JPanel timerPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 2));
+        timerPanel.setOpaque(false);
+        timerPanel.setMaximumSize(new Dimension(420, 40));
+        JLabel timerLbl = new JLabel("Turn Timer:");
+        timerLbl.setFont(new Font("SansSerif", Font.BOLD, 12));
+        timerLbl.setForeground(TEXT);
+        timerPanel.add(timerLbl);
+        int[] roomTimers = {15, 30, 60};
+        SelectableGameButton[] rtBtns = new SelectableGameButton[3];
+        for (int i = 0; i < roomTimers.length; i++) {
+            final int sec = roomTimers[i];
+            final int tIdx = i;
+            rtBtns[i] = new SelectableGameButton(sec + "s", sec == selectedTurnSeconds, CANDY_CYAN, CYAN_HOVER, 66, 30);
+            rtBtns[i].setFont(new Font("SansSerif", Font.BOLD, 11));
+            rtBtns[i].addActionListener(e -> {
+                selectedTurnSeconds = sec;
+                for (int j = 0; j < rtBtns.length; j++) {
+                    rtBtns[j].setSelectedState(j == tIdx);
+                }
+            });
+            timerPanel.add(rtBtns[i]);
+        }
+        card.add(timerPanel);
+
+        card.add(Box.createVerticalStrut(12));
 
         // Create Button
         JButton createBtn = createGameButton("🏠   CREATE ROOM", CANDY_PURPLE, PURPLE_HOVER, 420, 48);
@@ -7609,7 +7740,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         emotesRow.setOpaque(false);
         emotesRow.setPreferredSize(new Dimension(200, 62));
         emotesRow.setMaximumSize(new Dimension(204, 66));
-        String[] emotes = {"GG!", "Nice!", "Wow!", "Hmm", "Hi!"};
+        String[] emotes = {"👏", "🔥", "😮", "🤔", "GG!", "Nice!", "Hi!"};
         for (String em : emotes) {
             JButton emBtn = new JButton(em) {
                 @Override
@@ -7909,7 +8040,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             return;
         }
         int maxP = (Integer) maxPlayersBox.getSelectedItem();
-        client.send("CREATE_ROOM", "CHINESE_CHECKERS", String.valueOf(maxP), roomName);
+        client.send("CREATE_ROOM", "CHINESE_CHECKERS", String.valueOf(maxP), roomName, String.valueOf(selectedTurnSeconds));
     }
 
     private void onJoinRoomClicked() {
@@ -8194,7 +8325,13 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                 break;
 
             case "GAME_STARTED":
-                if (arg(parts, 1).equals(currentRoomId)) {
+                if (arg(parts, 1).equals(currentRoomId) || currentRoomId == null) {
+                    currentRoomId = arg(parts, 1);
+                    if (parts.length > 2 && !arg(parts, 2).isBlank()) {
+                        try {
+                            activeTurnTimeLimitSeconds = Math.max(10, Math.min(120, Integer.parseInt(arg(parts, 2).trim())));
+                        } catch (NumberFormatException ignored) {}
+                    }
                     cleanupActiveGame();
                     isAiMode = false;
                     isGameActive = true;
@@ -8203,7 +8340,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                     updateEastTimerDisplay();
 
                     setStatus("Game started!");
-                    hudBadgeLabel.setText("MULTIPLAYER ROOM  •  " + currentRoomId);
+                    hudBadgeLabel.setText("MULTIPLAYER ROOM  •  " + currentRoomId + "  •  " + activeTurnTimeLimitSeconds + "s");
                     boardPanel.clearLastMove();
                     boardPanel.setInteractive(true);
                     boardPanel.setPlayers(currentRoomPlayers);
@@ -8292,6 +8429,21 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                         try {
                             onlineMatchWins = Math.max(0, Integer.parseInt(arg(parts, 2)));
                             onlineMatchGames = Math.max(onlineMatchWins, Integer.parseInt(arg(parts, 3)));
+                            if (parts.length > 4 && !arg(parts, 4).isBlank()) {
+                                onlineElo = Integer.parseInt(arg(parts, 4).trim());
+                            }
+                            if (parts.length > 5 && !arg(parts, 5).isBlank()) {
+                                onlineXp = Integer.parseInt(arg(parts, 5).trim());
+                            }
+                            if (parts.length > 6 && !arg(parts, 6).isBlank()) {
+                                onlineLevel = Integer.parseInt(arg(parts, 6).trim());
+                            }
+                            if (parts.length > 7 && !arg(parts, 7).isBlank()) {
+                                onlineTier = arg(parts, 7).trim();
+                            }
+                            if (parts.length > 8 && !arg(parts, 8).isBlank()) {
+                                onlineAchievementsCsv = arg(parts, 8).trim();
+                            }
                             refreshStatsUiLabels();
                         } catch (NumberFormatException ignored) {}
                     }
@@ -8305,11 +8457,42 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                     for (String item : lbPayload.split(";")) {
                         String[] cols = item.split(",");
                         if (cols.length >= 3) {
-                            leaderboardRows.add(new String[] {cols[0], cols[1], cols[2]});
+                            String eloCol = cols.length > 3 ? cols[3] : "1000";
+                            String tierCol = cols.length > 4 ? cols[4] : "Silver";
+                            leaderboardRows.add(new String[] {cols[0], cols[1], cols[2], eloCol, tierCol});
                         }
                     }
                 }
                 refreshLeaderboardDialogUi();
+                break;
+
+            case "REACTION":
+                if (parts.length >= 4 && arg(parts, 1).equals(currentRoomId)) {
+                    String reactSender = arg(parts, 2);
+                    String reactEmoji = arg(parts, 3);
+                    SoundEngine.playReaction();
+                    appendChatMessage(reactSender, "🎭 " + reactEmoji);
+                    setStatus(reactSender + " reacted " + reactEmoji);
+                }
+                break;
+
+            case "ROOM_INVITE":
+                if (parts.length >= 4) {
+                    String fromUser = arg(parts, 1);
+                    String invRoomId = arg(parts, 2);
+                    String invRoomName = arg(parts, 3);
+                    SoundEngine.playInvite();
+                    int choice = JOptionPane.showConfirmDialog(
+                            this,
+                            "@" + fromUser + " invited you to join \"" + invRoomName + "\" [" + invRoomId + "].\nJoin now?",
+                            "Room Invitation",
+                            JOptionPane.YES_NO_OPTION,
+                            JOptionPane.INFORMATION_MESSAGE
+                    );
+                    if (choice == JOptionPane.YES_OPTION && client != null && client.isConnected()) {
+                        client.send("JOIN_ROOM", invRoomId);
+                    }
+                }
                 break;
 
             case "END_TURN_FAILED":

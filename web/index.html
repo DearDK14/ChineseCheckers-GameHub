@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div class="ocean-bg">
+  <div id="app-shell" class="ocean-bg">
     <div class="ocean-rays"></div>
     <div class="ocean-bubbles" aria-hidden="true">
       <span class="bubble b1"></span>
@@ -23,23 +23,34 @@
       <path d="M0,88 C320,66 740,104 1140,78 C1300,68 1390,82 1440,78 L1440,120 L0,120 Z" fill="rgba(2, 132, 199, 0.48)" />
     </svg>
 
+    <!-- Floating Room Invitation Toast -->
+    <div id="invite-toast" class="invite-toast hidden" role="alert">
+      <div id="invite-toast-text" class="invite-toast-text">Invitation received</div>
+      <div class="invite-toast-actions">
+        <button id="btn-invite-accept" class="btn btn-green btn-xs">Join</button>
+        <button id="btn-invite-dismiss" class="btn btn-white btn-xs">Dismiss</button>
+      </div>
+    </div>
+
     <!-- Top Bar matching Desktop Header -->
     <header class="topbar">
-      <button id="btn-account" class="avatar-header-btn" title="Player ID, Avatar DP &amp; Stats">
+      <button id="btn-account" class="avatar-header-btn" title="Player ID, Rank Tier, ELO &amp; Stats">
         <span id="topbar-avatar" class="avatar-ring"></span>
         <span id="topbar-name-tag" class="avatar-name-tag hidden">@player</span>
       </button>
 
       <div class="topbar-right">
-        <button id="btn-top-leaderboard" class="icon-pill" title="Players Leaderboard">🏆 <span class="hide-xs">Leaderboard</span></button>
-        <button id="btn-conn-status" class="conn-badge offline" title="Server Connection Status">● Connecting...</button>
+        <button id="btn-top-players" class="icon-pill" title="Online Players, Friends &amp; Recent">👥 <span class="hide-xs">Players</span></button>
+        <button id="btn-top-leaderboard" class="icon-pill" title="Global ELO Leaderboard">🏆 <span class="hide-xs">Leaderboard</span></button>
+        <button id="btn-theme-toggle" class="icon-pill" title="Switch Light / Dark Ocean Theme (T)">🌙</button>
+        <button id="btn-conn-status" class="conn-badge connecting" title="Server Heartbeat &amp; Latency">◌ Connecting...</button>
       </div>
     </header>
 
     <!-- Main Stage -->
     <main class="stage">
 
-      <!-- 1. HOME / MAIN MENU (Matches Desktop Image 1: Floating Title + Framed Rotating Star Board + Play Now) -->
+      <!-- 1. HOME / MAIN MENU -->
       <section id="view-menu" class="view active">
         <div class="home-hero">
           <h1 class="home-title">CHINESE CHECKERS</h1>
@@ -57,11 +68,11 @@
               <button id="btn-go-rules" class="btn btn-gold">📖 &nbsp; HOW TO PLAY</button>
             </div>
           </div>
-          <div class="home-footer">Chinese Checkers • Deluxe Edition</div>
+          <div class="home-footer">Chinese Checkers • Deluxe Edition &nbsp;|&nbsp; <a href="/dashboard" target="_blank" rel="noopener" class="footer-link">📡 Server Monitor</a></div>
         </div>
       </section>
 
-      <!-- 1B. SELECT GAME MODE (Matches Desktop PLAY_MENU) -->
+      <!-- 1B. SELECT GAME MODE -->
       <section id="view-play-menu" class="view">
         <div class="water-card mode-card">
           <div class="card-wave-foot"></div>
@@ -81,7 +92,7 @@
       <section id="view-ai-setup" class="view">
         <div class="water-card setup-card">
           <h2 class="card-title">VS COMPUTER</h2>
-          <p class="card-sub">Select player count &amp; computer difficulty</p>
+          <p class="card-sub">Select player count, computer difficulty &amp; turn timer</p>
 
           <div class="setup-split">
             <div class="sub-card">
@@ -107,6 +118,15 @@
             </div>
           </div>
 
+          <div class="sub-card mt-12">
+            <h3>⏱ TURN TIME CONTROL</h3>
+            <div id="ai-timer-pills" class="pill-group">
+              <button class="choice-pill" data-val="15">15s Blitz</button>
+              <button class="choice-pill active" data-val="30">30s Classic</button>
+              <button class="choice-pill" data-val="60">60s Relaxed</button>
+            </div>
+          </div>
+
           <div class="btn-stack mt-16">
             <button id="btn-start-ai" class="btn btn-green btn-lg">▶ &nbsp; START GAME</button>
             <button id="btn-ai-back" class="btn btn-white">← &nbsp; BACK</button>
@@ -120,10 +140,12 @@
           <div class="lobby-header">
             <div>
               <h2 class="card-title left">PLAY WITH FRIENDS</h2>
-              <p class="card-sub left">Create a room or enter a friend's Room Code</p>
+              <p class="card-sub left">Quick match, create a custom room, or invite online players</p>
             </div>
             <div class="lobby-top-btns">
-              <button id="btn-lobby-lb" class="btn btn-gold btn-sm">🏆 Leaderboard</button>
+              <button id="btn-quick-match" class="btn btn-green btn-sm">⚡ Quick Match</button>
+              <button id="btn-lobby-players" class="btn btn-cyan btn-sm">👥 Players</button>
+              <button id="btn-lobby-lb" class="btn btn-gold btn-sm">🏆 Ranks</button>
               <button id="btn-lobby-back" class="btn btn-white btn-sm">← Back</button>
             </div>
           </div>
@@ -141,13 +163,22 @@
                 <button class="choice-pill" data-val="5">5</button>
                 <button class="choice-pill" data-val="6">6</button>
               </div>
+              <label class="field-label">Turn Timer</label>
+              <div id="online-timer-pills" class="pill-group compact">
+                <button class="choice-pill" data-val="15">15s</button>
+                <button class="choice-pill active" data-val="30">30s</button>
+                <button class="choice-pill" data-val="60">60s</button>
+              </div>
               <button id="btn-create-room" class="btn btn-azure full mt-10">✨ &nbsp; CREATE ROOM</button>
             </div>
 
             <div class="sub-card">
               <div class="sub-card-head">
                 <h3>🔑 Join a Room</h3>
-                <button id="btn-refresh-rooms" class="btn btn-white btn-xs">🔄 Refresh</button>
+                <div class="inline-actions">
+                  <a href="/dashboard" target="_blank" rel="noopener" class="btn btn-white btn-xs" style="text-decoration:none">📡 Monitor</a>
+                  <button id="btn-refresh-rooms" class="btn btn-white btn-xs">🔄 Refresh</button>
+                </div>
               </div>
               <div class="join-code-row">
                 <input id="join-room-code" type="text" maxlength="16" class="water-input" placeholder="Enter Room Code..." />
@@ -172,6 +203,7 @@
                 <span>Room Code:</span>
                 <strong id="room-code-display" class="code-badge">------</strong>
                 <button id="btn-copy-code" class="btn btn-white btn-xs">📋 Copy</button>
+                <span id="room-timer-badge" class="code-badge">⏱ 30s</span>
               </div>
             </div>
             <div class="room-capacity" id="room-capacity">Players: 1 / 2</div>
@@ -179,7 +211,17 @@
 
           <div id="room-players-list" class="room-players"></div>
 
-          <div class="room-footer">
+          <div class="sub-card invite-strip">
+            <div class="sub-card-head">
+              <strong>📩 Invite Online Players</strong>
+              <button id="btn-room-invite-modal" class="btn btn-cyan btn-xs">Open Friends</button>
+            </div>
+            <div id="room-online-invite-chips" class="invite-chips">
+              <small class="muted-text">No other players visible yet...</small>
+            </div>
+          </div>
+
+          <div class="room-footer mt-12">
             <span id="room-wait-status" class="wait-msg">Waiting for friends to join...</span>
             <div class="room-btns">
               <button id="btn-start-online" class="btn btn-green">▶ &nbsp; PLAY GAME</button>
@@ -189,7 +231,7 @@
         </div>
       </section>
 
-      <!-- 5. ACTIVE GAME SCREEN (Matches Desktop 3-column HUD + Responsive Phone Layout) -->
+      <!-- 5. ACTIVE GAME SCREEN -->
       <section id="view-game" class="view game-view">
         <div class="game-shell">
           <div class="game-top-banner">
@@ -199,19 +241,17 @@
           </div>
 
           <div class="game-layout">
-            <!-- Left: Players & Goal Progress -->
             <aside class="game-sidebar-left water-card">
               <div class="panel-hdr">👥 PLAYERS</div>
               <div id="game-players-slots" class="players-slots"></div>
             </aside>
 
-            <!-- Center: Seamless Star Board -->
             <div class="board-stage">
+              <div id="board-reaction-layer" class="board-reaction-layer" aria-live="polite"></div>
               <canvas id="game-board-canvas" width="660" height="620"></canvas>
               <div id="hud-turn-caption" class="hud-turn-caption">● YOUR TURN</div>
             </div>
 
-            <!-- Right: Active Turn, Match Stats, Quick Chat -->
             <aside class="game-sidebar-right">
               <div class="water-card side-mini-card hide-on-phone">
                 <div id="east-turn-badge" class="turn-pill mine">★ YOUR TURN</div>
@@ -230,24 +270,30 @@
               </div>
 
               <div class="water-card side-mini-card chat-card">
-                <div class="panel-hdr">💬 QUICK REACTIONS &amp; CHAT</div>
+                <div class="panel-hdr">🎭 REACTIONS &amp; CHAT</div>
+                <div class="react-row">
+                  <button class="react-chip" data-emoji="👏" title="Clap">👏</button>
+                  <button class="react-chip" data-emoji="🔥" title="Fire">🔥</button>
+                  <button class="react-chip" data-emoji="😮" title="Wow">😮</button>
+                  <button class="react-chip" data-emoji="🤔" title="Thinking">🤔</button>
+                  <button class="react-chip" data-emoji="👋" title="Wave">👋</button>
+                  <button class="react-chip" data-emoji="🏆" title="Trophy">🏆</button>
+                </div>
                 <div id="chat-history" class="chat-history"></div>
                 <div class="emote-row">
                   <button class="emote-chip" data-msg="GG!">GG!</button>
                   <button class="emote-chip" data-msg="Nice!">Nice!</button>
-                  <button class="emote-chip" data-msg="Wow!">Wow!</button>
-                  <button class="emote-chip" data-msg="Hmm">Hmm</button>
-                  <button class="emote-chip" data-msg="Hi!">Hi!</button>
+                  <button class="emote-chip" data-msg="Good luck!">GL!</button>
                 </div>
                 <div class="chat-input-row">
-                  <input id="chat-input" type="text" maxlength="120" class="water-input sm" placeholder="Message..." />
+                  <input id="chat-input" type="text" maxlength="120" class="water-input sm" placeholder="Message (/ to focus)..." />
                   <button id="btn-chat-send" class="btn btn-teal btn-xs">Send</button>
                 </div>
               </div>
 
               <div class="game-controls">
-                <button id="btn-hint" class="btn btn-gold btn-sm">💡 HINT</button>
-                <button id="btn-pause" class="btn btn-azure btn-sm">⏸ PAUSE</button>
+                <button id="btn-hint" class="btn btn-gold btn-sm" title="Shortcut: H">💡 HINT</button>
+                <button id="btn-pause" class="btn btn-azure btn-sm" title="Shortcut: P">⏸ PAUSE</button>
                 <button id="btn-exit-game" class="btn btn-red btn-sm">🚪 EXIT</button>
               </div>
             </aside>
@@ -259,7 +305,7 @@
 
   <!-- MODALS -->
   <div id="modal-backdrop" class="modal-backdrop hidden">
-    <!-- Auth / Player ID Modal -->
+    <!-- Auth / Modern Player Profile Modal -->
     <div id="modal-auth" class="water-card modal-box hidden">
       <button class="modal-close" data-close="modal-auth">✕</button>
       <div id="auth-guest-view">
@@ -306,7 +352,19 @@
         <div id="profile-username" class="profile-username">@player</div>
         <div id="profile-verified-badge" class="profile-verified">● Verified Player ID</div>
 
+        <!-- Level / ELO / Tier / XP Card -->
+        <div id="profile-rank-card" class="profile-rank-card">
+          <div class="rank-top">
+            <span id="profile-tier-pill" class="tier-badge">Silver</span>
+            <span id="profile-elo-val" class="elo-badge">ELO 1000</span>
+            <span id="profile-level-val" class="level-badge">Lv. 1</span>
+          </div>
+          <div class="xp-bar"><div id="profile-xp-fill" class="xp-fill" style="width:0%"></div></div>
+          <div id="profile-xp-label" class="xp-label">0 / 100 XP to next level</div>
+        </div>
+
         <div id="profile-stats-box" class="stats-summary-box"></div>
+        <div id="profile-achievements-box" class="ach-box"></div>
 
         <div class="avatar-picker-row center">
           <button type="button" class="dp-choice" data-dp="BOY"><span class="dp-mini" data-dp-icon="BOY"></span> Boy DP</button>
@@ -322,10 +380,24 @@
       </div>
     </div>
 
+    <!-- Players / Friends / Recent Modal -->
+    <div id="modal-players" class="water-card modal-box hidden">
+      <button class="modal-close" data-close="modal-players">✕</button>
+      <h2 class="card-title">👥 PLAYERS &amp; FRIENDS</h2>
+      <p class="card-sub">Invite online players directly, add favorites, or mute unwanted players</p>
+      <div id="players-online-list" class="lb-rows"></div>
+      <h3 class="mini-section-hdr">Recent Players</h3>
+      <div id="players-recent-list" class="lb-rows compact-rows"></div>
+      <div class="btn-row-2">
+        <button id="btn-players-refresh" class="btn btn-azure">🔄 REFRESH</button>
+        <button class="btn btn-cyan" data-close="modal-players">✕ CLOSE</button>
+      </div>
+    </div>
+
     <!-- Leaderboard Modal -->
     <div id="modal-leaderboard" class="water-card modal-box hidden">
       <button class="modal-close" data-close="modal-leaderboard">✕</button>
-      <h2 class="card-title">🏆 PLAYERS LEADERBOARD</h2>
+      <h2 class="card-title">🏆 COMPETITIVE LEADERBOARD</h2>
       <div id="lb-my-stats" class="stats-summary-box"></div>
       <div id="lb-rows" class="lb-rows"></div>
       <div class="btn-row-2">
@@ -340,15 +412,28 @@
       <h2 class="card-title">⚙ GAME SETTINGS</h2>
       <div class="sub-card">
         <label class="check-row"><input id="set-sfx" type="checkbox" checked /> Sound Effects (SFX &amp; Move Chimes)</label>
-        <label class="check-row"><input id="set-ambience" type="checkbox" /> Background Water Ambience</label>
+        <label class="check-row"><input id="set-ambience" type="checkbox" /> Music Track: Coral Breeze</label>
         <div class="vol-row">
           <span>Volume:</span>
           <input id="set-vol" type="range" min="0" max="100" value="80" />
           <strong id="set-vol-val">80%</strong>
           <button id="btn-test-sfx" type="button" class="btn btn-cyan btn-xs">▶ Test</button>
         </div>
+        <div class="vol-row">
+          <span>UI Scale:</span>
+          <input id="set-scale" type="range" min="85" max="115" value="100" />
+          <strong id="set-scale-val">100%</strong>
+        </div>
+        <label class="check-row"><input id="set-dark-theme" type="checkbox" /> Deep Ocean Dark Theme</label>
       </div>
-      <button id="btn-save-settings" class="btn btn-green full mt-12">💾 SAVE SETTINGS</button>
+      <div class="sub-card mt-10 shortcuts-card">
+        <strong>⌨ Keyboard Shortcuts</strong>
+        <small><code>H</code> Hint • <code>P</code> Pause • <code>M</code> Mute • <code>T</code> Theme • <code>/</code> Chat • <code>Esc</code> Close</small>
+      </div>
+      <div class="btn-row-2 mt-12">
+        <button id="btn-open-tutorial" type="button" class="btn btn-azure">🎓 TUTORIAL</button>
+        <button id="btn-save-settings" class="btn btn-green">💾 SAVE</button>
+      </div>
     </div>
 
     <!-- How to Play Modal -->
@@ -358,10 +443,23 @@
       <div class="rules-list">
         <p><strong>1. Goal:</strong> Move all 10 of your colored marbles across the 121-hole star board into the opposite triangle corner.</p>
         <p><strong>2. Single Hop:</strong> Move one marble into any adjacent empty hole (highlighted in green).</p>
-        <p><strong>3. Single-Turn Multi-Jumps:</strong> Hop over any adjacent marble (yours or opponent's) into an empty hole beyond it. Click any reachable multi-jump chain destination (gold) to complete the entire jump path in one turn!</p>
-        <p><strong>4. Turn Timer:</strong> Each turn lasts 30 seconds before an automatic move is played.</p>
+        <p><strong>3. Single-Turn Multi-Jumps:</strong> Hop over any adjacent marble into an empty hole beyond it. Click any gold chain destination to complete the whole jump sequence in one turn!</p>
+        <p><strong>4. Match Timers &amp; Rematch:</strong> Choose 15s Blitz, 30s Classic, or 60s Relaxed turns. Hit Rematch at the end to replay immediately!</p>
       </div>
       <button class="btn btn-azure full" data-close="modal-rules">Got It!</button>
+    </div>
+
+    <!-- First-Time User Tutorial Modal -->
+    <div id="modal-tutorial" class="water-card modal-box hidden">
+      <button class="modal-close" data-close="modal-tutorial">✕</button>
+      <h2 class="card-title">🎓 WELCOME TO GAMEHUB</h2>
+      <p class="card-sub">3 quick tips before your first match</p>
+      <div class="tutorial-steps">
+        <div class="tut-step"><strong>1. Hop &amp; Chain-Jump:</strong> Tap your marble, then tap green (1-step) or gold (multi-jump) holes to cross the board quickly.</div>
+        <div class="tut-step"><strong>2. Competitive ELO &amp; Ranks:</strong> Sign in with Player ID anytime to climb Bronze → Diamond tiers and unlock achievements.</div>
+        <div class="tut-step"><strong>3. Instant Match &amp; Reactions:</strong> Use ⚡ Quick Match, send live 👏🔥 reactions, and never lose a match with auto-resume!</div>
+      </div>
+      <button id="btn-tutorial-done" class="btn btn-green full mt-12">🚀 LET'S PLAY!</button>
     </div>
 
     <!-- Game Over / Pause Modal -->
@@ -370,7 +468,7 @@
       <p id="go-subtitle" class="card-sub">All 10 pieces reached the target!</p>
       <div id="go-stats" class="stats-summary-box"></div>
       <div class="btn-row-2">
-        <button id="btn-go-again" class="btn btn-green">🔄 PLAY AGAIN</button>
+        <button id="btn-go-rematch" class="btn btn-green">🔄 REMATCH</button>
         <button id="btn-go-menu" class="btn btn-azure">🏠 MAIN MENU</button>
       </div>
     </div>
@@ -380,7 +478,7 @@
       <p class="card-sub">Timer is paused while you take a break.</p>
       <div class="btn-stack">
         <button id="btn-resume-game" class="btn btn-green full">▶ RESUME MATCH</button>
-        <button id="btn-pause-settings" class="btn btn-cyan full">⚙ AUDIO SETTINGS</button>
+        <button id="btn-pause-settings" class="btn btn-cyan full">⚙ GAME SETTINGS</button>
         <button id="btn-pause-exit" class="btn btn-red full">🚪 EXIT TO MENU</button>
       </div>
     </div>

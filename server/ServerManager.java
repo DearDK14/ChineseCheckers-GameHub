@@ -28,9 +28,10 @@ public class ServerManager {
     // alive so a RESUME|sessionId from a new connection can pick up
     // right where they left off (e.g. a phone briefly losing wifi
     // mid-game shouldn't cost the player their seat).
-    private static final long RECONNECT_GRACE_SECONDS = 20;
+    private static final long RECONNECT_GRACE_SECONDS = 45;
     private static final long TURN_TIMEOUT_SECONDS = 30;
 
+    private final long startedAtMillis = System.currentTimeMillis();
     private final Map<String, ClientHandler> clients;
     private final Map<ClientHandler, String> clientSessions;
     private final Map<String, ScheduledFuture<?>> pendingDisconnectCleanup;
@@ -182,6 +183,10 @@ public class ServerManager {
 
         System.out.println(username + " resumed their session.");
 
+        sendPlayerStats(client, username);
+        handleLobby(client);
+        client.sendMessage(buildRoomsListPayload());
+
         // Re-sync whatever the player was looking at.
         for (GameRoom room : roomManager.getRoomsContaining(username)) {
 
@@ -194,7 +199,7 @@ public class ServerManager {
             ChineseCheckersGame game = gameManager.getGame(room.getRoomId());
 
             if (game != null) {
-                client.sendMessage("GAME_STARTED|" + room.getRoomId());
+                client.sendMessage("GAME_STARTED|" + room.getRoomId() + "|" + room.getTurnSeconds());
                 sendGameState(client, room.getRoomId(), game);
             }
         }
@@ -217,7 +222,9 @@ public class ServerManager {
         switch (command) {
 
             case "PING":
-                client.sendMessage("PONG");
+                client.sendMessage(parts.length > 1 && !parts[1].isBlank()
+                        ? ("PONG|" + parts[1].trim())
+                        : "PONG");
                 break;
 
             case "REGISTER":
@@ -286,6 +293,22 @@ public class ServerManager {
 
             case "LEADERBOARD":
                 handleLeaderboard(client);
+                break;
+
+            case "REMATCH":
+                handleRematch(client, parts);
+                break;
+
+            case "QUICK_MATCH":
+                handleQuickMatch(client, parts);
+                break;
+
+            case "INVITE":
+                handleInvite(client, parts);
+                break;
+
+            case "REACTION":
+                handleReaction(client, parts);
                 break;
 
             default:
@@ -484,13 +507,20 @@ public class ServerManager {
         }
 
         String roomName = (parts.length > 3 && !parts[3].isBlank()) ? parts[3].trim() : null;
+        int turnSeconds = GameRoom.DEFAULT_TURN_SECONDS;
+        if (parts.length > 4 && !parts[4].isBlank()) {
+            try {
+                turnSeconds = Integer.parseInt(parts[4].trim());
+            } catch (NumberFormatException ignored) {}
+        }
 
         GameRoom room =
                 roomManager.createRoom(
                         username,
                         gameType,
                         maxPlayers,
-                        roomName
+                        roomName,
+                        turnSeconds
                 );
 
         if (room == null) {
@@ -800,6 +830,10 @@ public class ServerManager {
         if (game.isFinished()) {
             cancelTurnTimeout(roomId);
             List<String> participants = activeGameParticipants.remove(roomId);
+            GameRoom finishedRoom = roomManager.getRoom(roomId);
+            if (finishedRoom != null) {
+                finishedRoom.finishGame();
+            }
             recordCompletedMatch(participants, game.getPlayers(), game.getWinner());
 
             broadcast(
@@ -809,6 +843,8 @@ public class ServerManager {
                             + game.getWinner()
                             + "|NORMAL"
             );
+            broadcastRoomUpdate(roomId);
+            broadcastRoomsList();
 
             return;
         }
@@ -924,6 +960,8 @@ public class ServerManager {
                 client.sendMessage(
                         "GAME_STARTED|"
                                 + roomId
+                                + "|"
+                                + room.getTurnSeconds()
                 );
             }
         }
@@ -1130,12 +1168,251 @@ public class ServerManager {
         client.sendMessage("LEADERBOARD|" + payload);
     }
 
+    /**
+     * Restarts a completed or ongoing Chinese Checkers room match with the exact
+     * same seated players and room turn-timer setting.
+     */
+    private void handleRematch(ClientHandler client, String[] parts) {
+        String username = getLoggedInUsername(client);
+        if (username == null) {
+            client.sendMessage("ERROR|Login required");
+            return;
+        }
+        if (parts.length < 2 || parts[1].isBlank()) {
+            client.sendMessage("REMATCH_FAILED|Room ID required");
+            return;
+        }
+        String roomId = parts[1].trim();
+        GameRoom room = roomManager.getRoom(roomId);
+        if (room == null) {
+            client.sendMessage("REMATCH_FAILED|Room not found");
+            return;
+        }
+        if (!room.containsPlayer(username)) {
+            client.sendMessage("REMATCH_FAILED|You are not seated in this room");
+            return;
+        }
+        if (room.getPlayerCount() < 2) {
+            client.sendMessage("REMATCH_FAILED|Need at least 2 players for rematch");
+            return;
+        }
+        if (!"CHINESE_CHECKERS".equalsIgnoreCase(room.getGameType()) || !room.restartForRematch()) {
+            client.sendMessage("REMATCH_FAILED|Unable to restart room");
+            return;
+        }
+
+        ChineseCheckersGame game = gameManager.createFreshGame(room);
+        if (game == null) {
+            client.sendMessage("REMATCH_FAILED|Game could not be created");
+            return;
+        }
+        game.startGame();
+        activeGameParticipants.put(roomId, new ArrayList<>(game.getPlayers()));
+
+        scheduleTurnTimeout(roomId);
+        broadcastGameStarted(roomId);
+        broadcastGameState(roomId);
+        broadcastRoomUpdate(roomId);
+        broadcastRoomsList();
+        broadcastToRoom(roomId, "CHAT|" + roomId + "|System|" + username + " started a rematch!");
+    }
+
+    /**
+     * Joins an open WAITING room or creates a 2-player Quick Match room immediately.
+     */
+    private void handleQuickMatch(ClientHandler client, String[] parts) {
+        String username = getLoggedInUsername(client);
+        if (username == null) {
+            client.sendMessage("ERROR|Login required");
+            return;
+        }
+
+        for (GameRoom existing : roomManager.getRoomsContaining(username)) {
+            if (existing.getStatus() == GameRoom.RoomStatus.WAITING) {
+                client.sendMessage("JOIN_ROOM_SUCCESS|" + existing.getRoomId() + "|" + existing.getRoomName());
+                broadcastRoomUpdate(existing.getRoomId());
+                return;
+            }
+        }
+
+        GameRoom available = roomManager.findAvailableRoom("CHINESE_CHECKERS", username);
+        if (available != null && roomManager.joinRoom(available.getRoomId(), username)) {
+            client.sendMessage("JOIN_ROOM_SUCCESS|" + available.getRoomId() + "|" + available.getRoomName());
+            broadcastRoomUpdate(available.getRoomId());
+            broadcastRoomsList();
+            return;
+        }
+
+        int turnSec = GameRoom.DEFAULT_TURN_SECONDS;
+        if (parts.length > 1 && !parts[1].isBlank()) {
+            try {
+                turnSec = Integer.parseInt(parts[1].trim());
+            } catch (NumberFormatException ignored) {}
+        }
+
+        GameRoom created = roomManager.createRoom(
+                username,
+                "CHINESE_CHECKERS",
+                2,
+                "Quick Match",
+                turnSec
+        );
+        if (created == null) {
+            client.sendMessage("CREATE_ROOM_FAILED|Could not start Quick Match");
+            return;
+        }
+        client.sendMessage("CREATE_ROOM_SUCCESS|" + created.getRoomId() + "|" + created.getRoomName());
+        broadcastRoomsList();
+        broadcastRoomUpdate(created.getRoomId());
+    }
+
+    /**
+     * Sends a direct interactive room invitation to an online player: INVITE|targetUser|roomId
+     */
+    private void handleInvite(ClientHandler client, String[] parts) {
+        String sender = getLoggedInUsername(client);
+        if (sender == null) {
+            client.sendMessage("ERROR|Login required");
+            return;
+        }
+        if (parts.length < 3 || parts[1].isBlank() || parts[2].isBlank()) {
+            client.sendMessage("INVITE_FAILED|Target username and room ID required");
+            return;
+        }
+        String targetUser = parts[1].trim();
+        String roomId = parts[2].trim();
+        if (targetUser.equals(sender)) {
+            client.sendMessage("INVITE_FAILED|Cannot invite yourself");
+            return;
+        }
+
+        GameRoom room = roomManager.getRoom(roomId);
+        if (room == null || !room.containsPlayer(sender)) {
+            client.sendMessage("INVITE_FAILED|Room not available");
+            return;
+        }
+        if (room.getStatus() != GameRoom.RoomStatus.WAITING || room.isFull()) {
+            client.sendMessage("INVITE_FAILED|Room is not open for invitations");
+            return;
+        }
+
+        ClientHandler targetClient = findClientByUsername(targetUser);
+        if (targetClient == null) {
+            client.sendMessage("INVITE_FAILED|Player " + targetUser + " is offline");
+            return;
+        }
+
+        targetClient.sendMessage("ROOM_INVITE|" + sender + "|" + room.getRoomId()
+                + "|" + room.getRoomName() + "|" + room.getPlayerCount() + "|" + room.getMaxPlayers());
+        client.sendMessage("INVITE_SENT|" + targetUser + "|" + room.getRoomId());
+    }
+
+    /**
+     * Relays short emoji reactions to all players seated in the room: REACTION|roomId|emoji
+     */
+    private void handleReaction(ClientHandler client, String[] parts) {
+        String sender = getLoggedInUsername(client);
+        if (sender == null) {
+            client.sendMessage("ERROR|Login required");
+            return;
+        }
+        if (parts.length < 3 || parts[1].isBlank() || parts[2].isBlank()) {
+            return;
+        }
+        String roomId = parts[1].trim();
+        String emoji = parts[2].replace("|", "").trim();
+        if (emoji.isEmpty() || emoji.length() > 16) {
+            return;
+        }
+        GameRoom room = roomManager.getRoom(roomId);
+        if (room == null || !room.containsPlayer(sender)) {
+            return;
+        }
+        broadcastToRoom(roomId, "REACTION|" + roomId + "|" + sender + "|" + emoji);
+    }
+
+    private ClientHandler findClientByUsername(String targetUser) {
+        for (ClientHandler candidate : clients.values()) {
+            if (targetUser.equals(getLoggedInUsername(candidate))) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private void broadcastToRoom(String roomId, String message) {
+        GameRoom room = roomManager.getRoom(roomId);
+        if (room == null) {
+            return;
+        }
+        for (ClientHandler client : clients.values()) {
+            String username = getLoggedInUsername(client);
+            if (username != null && room.containsPlayer(username)) {
+                client.sendMessage(message);
+            }
+        }
+    }
+
+    /**
+     * Builds a read-only JSON snapshot for the web server monitoring dashboard.
+     */
+    public String getMonitoringSnapshotJson() {
+        long uptimeSec = Math.max(0L, (System.currentTimeMillis() - startedAtMillis) / 1000L);
+        StringBuilder sb = new StringBuilder();
+        sb.append("{");
+        sb.append("\"status\":\"ok\",");
+        sb.append("\"uptimeSeconds\":").append(uptimeSec).append(",");
+        sb.append("\"clients\":").append(clients.size()).append(",");
+        sb.append("\"onlinePlayers\":").append(lobbyManager.getOnlinePlayerCount()).append(",");
+        sb.append("\"rooms\":").append(roomManager.getRoomCount()).append(",");
+        sb.append("\"games\":").append(gameManager.getGameCount()).append(",");
+
+        sb.append("\"onlineUsers\":[");
+        int uIdx = 0;
+        for (String user : lobbyManager.getOnlinePlayers()) {
+            if (uIdx++ > 0) sb.append(",");
+            StatsManager.PlayerStats s = statsManager.getStats(user);
+            sb.append("{\"username\":\"").append(escapeJson(user)).append("\",")
+                    .append("\"elo\":").append(s.elo).append(",")
+                    .append("\"tier\":\"").append(escapeJson(s.getTier())).append("\"}");
+        }
+        sb.append("],");
+
+        sb.append("\"roomList\":[");
+        int rIdx = 0;
+        for (GameRoom room : roomManager.getAllRooms()) {
+            if (room.getStatus() == GameRoom.RoomStatus.CLOSED) {
+                continue;
+            }
+            if (rIdx++ > 0) sb.append(",");
+            sb.append("{\"roomId\":\"").append(escapeJson(room.getRoomId())).append("\",")
+                    .append("\"roomName\":\"").append(escapeJson(room.getRoomName())).append("\",")
+                    .append("\"host\":\"").append(escapeJson(room.getHost())).append("\",")
+                    .append("\"status\":\"").append(room.getStatus().name()).append("\",")
+                    .append("\"playerCount\":").append(room.getPlayerCount()).append(",")
+                    .append("\"maxPlayers\":").append(room.getMaxPlayers()).append(",")
+                    .append("\"turnSeconds\":").append(room.getTurnSeconds()).append("}");
+        }
+        sb.append("]}");
+        return sb.toString();
+    }
+
+    private static String escapeJson(String value) {
+        if (value == null) return "";
+        return value.replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\n", "\\n")
+                .replace("\r", "\\r");
+    }
+
     private void sendPlayerStats(ClientHandler client, String username) {
         if (client == null || username == null) {
             return;
         }
         StatsManager.PlayerStats stats = statsManager.getStats(username);
-        client.sendMessage("PLAYER_STATS|" + username + "|" + stats.wins + "|" + stats.gamesPlayed);
+        client.sendMessage("PLAYER_STATS|" + username + "|" + stats.wins + "|" + stats.gamesPlayed
+                + "|" + stats.elo + "|" + stats.xp + "|" + stats.getLevel() + "|" + stats.getTier()
+                + "|" + stats.formatAchievementsCsv());
     }
 
     private void recordCompletedMatch(List<String> trackedParticipants, List<String> fallbackPlayers, String winner) {
@@ -1182,14 +1459,15 @@ public class ServerManager {
             if (!first) {
                 sb.append("#");
             }
-            // roomId;roomName;host;playerCount;maxPlayers;status;gameType
+            // roomId;roomName;host;playerCount;maxPlayers;status;gameType;turnSeconds
             sb.append(room.getRoomId()).append(";")
               .append(room.getRoomName()).append(";")
               .append(room.getHost()).append(";")
               .append(room.getPlayerCount()).append(";")
               .append(room.getMaxPlayers()).append(";")
               .append(room.getStatus().name()).append(";")
-              .append(room.getGameType());
+              .append(room.getGameType()).append(";")
+              .append(room.getTurnSeconds());
             first = false;
         }
         return sb.toString();
@@ -1317,6 +1595,9 @@ public class ServerManager {
             return;
         }
 
+        GameRoom room = roomManager.getRoom(roomId);
+        long delaySeconds = room != null ? room.getTurnSeconds() : TURN_TIMEOUT_SECONDS;
+
         try {
             ScheduledFuture<?> future = scheduler.schedule(() -> {
                 try {
@@ -1324,7 +1605,7 @@ public class ServerManager {
                 } catch (Exception e) {
                     System.err.println("Error handling turn timeout for room " + roomId + ": " + e.getMessage());
                 }
-            }, TURN_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            }, delaySeconds, TimeUnit.SECONDS);
 
             roomTurnTimers.put(roomId, future);
         } catch (java.util.concurrent.RejectedExecutionException ignored) {}
@@ -1362,8 +1643,14 @@ public class ServerManager {
                 if (game.isFinished()) {
                     cancelTurnTimeout(roomId);
                     List<String> participants = activeGameParticipants.remove(roomId);
+                    GameRoom finishedRoom = roomManager.getRoom(roomId);
+                    if (finishedRoom != null) {
+                        finishedRoom.finishGame();
+                    }
                     recordCompletedMatch(participants, game.getPlayers(), game.getWinner());
                     broadcast("GAME_FINISHED|" + roomId + "|" + game.getWinner() + "|NORMAL");
+                    broadcastRoomUpdate(roomId);
+                    broadcastRoomsList();
                     return;
                 }
 

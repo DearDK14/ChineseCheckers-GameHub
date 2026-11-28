@@ -25,8 +25,16 @@ public class StatsManagerTest {
 
         assertEquals("alice wins should be 2", 2, alice.wins);
         assertEquals("alice gamesPlayed should be 3", 3, alice.gamesPlayed);
+        assertEquals("alice losses should be 1", 1, alice.getLosses());
+        assertEquals("alice XP should be 2*50 + 15", 115, alice.xp);
+        assertEquals("alice level should be 2", 2, alice.getLevel());
+        assertTrue("alice ELO should rise above 1000", alice.elo > StatsManager.DEFAULT_ELO);
+        assertTrue("alice should unlock First Victory", alice.getUnlockedAchievements().contains("First Victory"));
+
         assertEquals("bob wins should be 1", 1, bob.wins);
         assertEquals("bob gamesPlayed should be 3", 3, bob.gamesPlayed);
+        assertTrue("bob ELO should drop below 1000", bob.elo < StatsManager.DEFAULT_ELO);
+        assertEquals("bob tier should be Bronze", "Bronze", bob.getTier());
 
         List<LeaderboardEntry> board = stats.getTopLeaderboard(10);
         assertEquals("leaderboard should have 2 entries", 2, board.size());
@@ -60,9 +68,12 @@ public class StatsManagerTest {
 
             assertEquals("persisted erin wins", 1, erin.wins);
             assertEquals("persisted erin games", 1, erin.gamesPlayed);
+            assertEquals("persisted erin elo", 1016, erin.elo);
+            assertEquals("persisted erin xp", 50, erin.xp);
             assertEquals("persisted dave wins", 0, dave.wins);
             assertEquals("persisted dave games", 1, dave.gamesPlayed);
-            assertEquals("leaderboard payload format", "erin_5,1,1;dave_4,0,1",
+            assertEquals("persisted dave elo", 984, dave.elo);
+            assertEquals("leaderboard payload format", "erin_5,1,1,1016,Silver;dave_4,0,1,984,Bronze",
                     restarted.formatLeaderboardPayload(10));
         } finally {
             Files.deleteIfExists(tempFile);

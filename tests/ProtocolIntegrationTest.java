@@ -476,10 +476,70 @@ public class ProtocolIntegrationTest {
             String loginOk = awaitQueuePrefix(wsInbox, "LOGIN_SUCCESS");
             assertTrue("WebSocket login should succeed", loginOk != null && loginOk.contains("ws_alice"));
 
-            ws.sendText("CREATE_ROOM|CHINESE_CHECKERS|2|WebRoom", true).get(3, TimeUnit.SECONDS);
+            ws.sendText("PING|1700000", true).get(3, TimeUnit.SECONDS);
+            String pongOk = awaitQueuePrefix(wsInbox, "PONG|1700000");
+            assertEquals("PING timestamp should echo back", "PONG|1700000", pongOk);
+
+            ws.sendText("CREATE_ROOM|CHINESE_CHECKERS|2|WebRoom|15", true).get(3, TimeUnit.SECONDS);
             String roomOk = awaitQueuePrefix(wsInbox, "CREATE_ROOM_SUCCESS");
             assertTrue("WebSocket create room should succeed", roomOk != null && roomOk.contains("WebRoom"));
+            String webRoomId = roomOk.split("\\|")[1];
 
+            HttpResponse<String> metricsRes = http.send(
+                    HttpRequest.newBuilder(URI.create("http://localhost:" + webPort + "/api/metrics")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals("GET /api/metrics should return 200", 200, metricsRes.statusCode());
+            assertTrue("metrics should include active rooms", metricsRes.body().contains("\"rooms\":1"));
+
+            HttpResponse<String> dashRes = http.send(
+                    HttpRequest.newBuilder(URI.create("http://localhost:" + webPort + "/dashboard")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals("GET /dashboard should return 200", 200, dashRes.statusCode());
+            assertTrue("dashboard should contain monitoring title", dashRes.body().contains("SERVER MONITORING DASHBOARD"));
+
+            // Invite, Quick Match, Reaction, and Rematch flow via second WebSocket client
+            BlockingQueue<String> ws2Inbox = new LinkedBlockingQueue<>();
+            StringBuilder frame2Buf = new StringBuilder();
+            WebSocket ws2 = http.newWebSocketBuilder()
+                    .buildAsync(URI.create("ws://localhost:" + webPort + "/ws"), new WebSocket.Listener() {
+                        @Override
+                        public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+                            frame2Buf.append(data);
+                            if (last) {
+                                ws2Inbox.offer(frame2Buf.toString());
+                                frame2Buf.setLength(0);
+                            }
+                            webSocket.request(1);
+                            return null;
+                        }
+                    }).get(5, TimeUnit.SECONDS);
+            awaitQueuePrefix(ws2Inbox, "CONNECTED");
+            ws2.sendText("REGISTER|ws_bob|Secret123", true).get(3, TimeUnit.SECONDS);
+            awaitQueuePrefix(ws2Inbox, "REGISTER_SUCCESS");
+            ws2.sendText("LOGIN|ws_bob|Secret123", true).get(3, TimeUnit.SECONDS);
+            awaitQueuePrefix(ws2Inbox, "LOGIN_SUCCESS");
+
+            ws.sendText("INVITE|ws_bob|" + webRoomId, true).get(3, TimeUnit.SECONDS);
+            String invMsg = awaitQueuePrefix(ws2Inbox, "ROOM_INVITE|ws_alice|" + webRoomId);
+            assertTrue("ws_bob should receive direct ROOM_INVITE", invMsg != null);
+
+            ws2.sendText("QUICK_MATCH", true).get(3, TimeUnit.SECONDS);
+            String quickOk = awaitQueuePrefix(ws2Inbox, "JOIN_ROOM_SUCCESS|" + webRoomId);
+            assertTrue("QUICK_MATCH should join open WebRoom", quickOk != null);
+
+            ws.sendText("START_ROOM|" + webRoomId, true).get(3, TimeUnit.SECONDS);
+            String startedMsg = awaitQueuePrefix(wsInbox, "GAME_STARTED|" + webRoomId + "|15");
+            assertEquals("GAME_STARTED should preserve custom 15s turn timer", "GAME_STARTED|" + webRoomId + "|15", startedMsg);
+
+            ws.sendText("REACTION|" + webRoomId + "|🔥", true).get(3, TimeUnit.SECONDS);
+            String reactMsg = awaitQueuePrefix(ws2Inbox, "REACTION|" + webRoomId + "|ws_alice|🔥");
+            assertTrue("Reaction should broadcast to room members", reactMsg != null);
+
+            ws.sendText("REMATCH|" + webRoomId, true).get(3, TimeUnit.SECONDS);
+            String rematchStarted = awaitQueuePrefix(wsInbox, "GAME_STARTED|" + webRoomId + "|15");
+            assertEquals("REMATCH should restart game with same room and timer", "GAME_STARTED|" + webRoomId + "|15", rematchStarted);
+
+            ws2.sendClose(WebSocket.NORMAL_CLOSURE, "done").get(3, TimeUnit.SECONDS);
             ws.sendClose(WebSocket.NORMAL_CLOSURE, "done").get(3, TimeUnit.SECONDS);
         } finally {
             webServer.stop();

@@ -37,6 +37,20 @@ public class GameManager {
         return game;
     }
 
+    /**
+     * Replaces any finished or existing game in the room with a brand-new match
+     * for the same room roster (used by Rematch).
+     */
+    public synchronized ChineseCheckersGame createFreshGame(GameRoom room) {
+        if (room == null) {
+            return null;
+        }
+        String roomId = room.getRoomId();
+        ChineseCheckersGame game = new ChineseCheckersGame(room.getPlayers());
+        games.put(roomId, game);
+        return game;
+    }
+
     public ChineseCheckersGame getGame(
             String roomId) {
 
