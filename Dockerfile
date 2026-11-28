@@ -30,7 +30,6 @@ RUN mkdir -p /app/data
 ENV GAMEHUB_PORT=6000
 ENV GAMEHUB_DATA_DIR=/app/data
 
-VOLUME ["/app/data"]
 EXPOSE 6000
 
 CMD ["java", "-jar", "/app/gamehub-server.jar"]
