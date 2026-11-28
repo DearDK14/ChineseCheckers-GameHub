@@ -1,5 +1,8 @@
 package tests;
 
+import network.GameClient;
+import network.ServerListener;
+import server.GameServer;
 import server.ServerManager;
 
 import java.io.BufferedReader;
@@ -9,10 +12,15 @@ import java.io.PrintWriter;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import static tests.SimpleTest.*;
 
@@ -331,6 +339,77 @@ public class ProtocolIntegrationTest {
         } finally {
             server.stop();
         }
+    }
+
+    public void testTlsEncryptedGameServerAndClientFlow() throws Exception {
+        Path accTemp = Files.createTempFile("cc-tls-acc-", ".db");
+        Path statsTemp = Files.createTempFile("cc-tls-stats-", ".db");
+        Path ksTemp = Files.createTempDirectory("cc-tls-ks-").resolve("server-keystore.p12");
+
+        GameServer server = new GameServer(0, true, accTemp, statsTemp, ksTemp);
+        Thread serverThread = new Thread(server::start, "test-tls-server");
+        serverThread.setDaemon(true);
+        serverThread.start();
+
+        int port = 0;
+        for (int i = 0; i < 160; i++) {
+            port = server.getBoundPort();
+            if (port > 0) break;
+            Thread.sleep(50);
+        }
+        assertTrue("TLS GameServer should bind ephemeral port", port > 0);
+
+        BlockingQueue<String> inbox = new LinkedBlockingQueue<>();
+        GameClient client = new GameClient("localhost", port, true);
+        client.setListener(new ServerListener() {
+            @Override
+            public void onServerMessage(String message) {
+                inbox.offer(message);
+            }
+
+            @Override
+            public void onDisconnected() {
+                inbox.offer("DISCONNECTED");
+            }
+        });
+
+        try {
+            client.connect();
+            assertTrue("GameClient should use TLS encryption", client.isEncrypted());
+
+            assertTrue("should receive CONNECTED", awaitQueuePrefix(inbox, "CONNECTED") != null);
+            client.send("REGISTER", "tls_alice", "SecretPass1");
+            assertEquals("TLS registration should succeed", "REGISTER_SUCCESS", awaitQueuePrefix(inbox, "REGISTER_SUCCESS"));
+
+            client.send("LOGIN", "tls_alice", "SecretPass1");
+            String loginResp = awaitQueuePrefix(inbox, "LOGIN_SUCCESS");
+            assertTrue("LOGIN_SUCCESS should include username", loginResp != null && loginResp.contains("tls_alice"));
+
+            String statsResp = awaitQueuePrefix(inbox, "PLAYER_STATS");
+            assertTrue("should receive PLAYER_STATS on login", statsResp != null && statsResp.startsWith("PLAYER_STATS|tls_alice|0|0"));
+
+            client.send("LEADERBOARD");
+            String lbResp = awaitQueuePrefix(inbox, "LEADERBOARD");
+            assertTrue("should receive LEADERBOARD response", lbResp != null && lbResp.startsWith("LEADERBOARD|"));
+        } finally {
+            client.disconnect();
+            server.stop();
+            Files.deleteIfExists(accTemp);
+            Files.deleteIfExists(statsTemp);
+            Files.deleteIfExists(ksTemp);
+            Files.deleteIfExists(ksTemp.getParent());
+        }
+    }
+
+    private String awaitQueuePrefix(BlockingQueue<String> queue, String prefix) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 4000;
+        while (System.currentTimeMillis() < deadline) {
+            String msg = queue.poll(150, TimeUnit.MILLISECONDS);
+            if (msg != null && msg.startsWith(prefix)) {
+                return msg;
+            }
+        }
+        return null;
     }
 
     private int countOccurrences(String haystack, String needle) {

@@ -49,14 +49,14 @@ public class BoardPanel extends JPanel {
             new Color(0xF97316)  // Player 6: Orange
     };
 
-    // 7 Candy-Style UI Theme Colors
-    public static final Color CANDY_RED    = new Color(0xF44336); // #F44336
-    public static final Color CANDY_ORANGE = new Color(0xFF8A00); // #FF8A00
-    public static final Color CANDY_YELLOW = new Color(0xFFD21F); // #FFD21F
-    public static final Color CANDY_GREEN  = new Color(0x45C85A); // #45C85A
-    public static final Color CANDY_CYAN   = new Color(0x20BFEF); // #20BFEF
-    public static final Color CANDY_PURPLE = new Color(0x8E44E8); // #8E44E8
-    public static final Color CANDY_PINK   = new Color(0xFF5FA2); // #FF5FA2
+    // Natural Water UI Theme Colors (matching ChineseCheckersClient)
+    public static final Color CANDY_RED    = new Color(0xDC, 0x26, 0x26);
+    public static final Color CANDY_ORANGE = new Color(0xEA, 0x58, 0x0C);
+    public static final Color CANDY_YELLOW = new Color(0xF5, 0x9E, 0x0B);
+    public static final Color CANDY_GREEN  = new Color(0x05, 0x96, 0x69);
+    public static final Color CANDY_CYAN   = new Color(0x06, 0xB6, 0xD4);
+    public static final Color CANDY_PURPLE = new Color(0x02, 0x84, 0xC7);
+    public static final Color CANDY_PINK   = new Color(0x0D, 0x94, 0x88);
 
     // Compatibility aliases
     public static final Color RAINBOW_RED    = CANDY_RED;
@@ -67,25 +67,25 @@ public class BoardPanel extends JPanel {
     public static final Color RAINBOW_INDIGO = CANDY_PURPLE;
     public static final Color RAINBOW_VIOLET = CANDY_PINK;
 
-    // Board theme colors - Bright Light-Blue Background (#BDEBFF) with Elevated Board
-    private static final Color PANEL_BG = new Color(0xBD, 0xEB, 0xFF); // Primary Light-Blue #BDEBFF
-    private static final Color PANEL_BG_BOTTOM = new Color(0xA8, 0xE4, 0xFF); // Subtle Variation #A8E4FF
-    private static final Color BOARD_GRADIENT_TOP = new Color(0xFFFFFF);
-    private static final Color BOARD_GRADIENT_BOTTOM = new Color(0xF4, 0xF9, 0xFF);
-    private static final Color BOARD_OUTER_RIM = new Color(0x8E, 0x44, 0xE8); // Purple #8E44E8
-    private static final Color BOARD_INNER_BORDER = new Color(0x20, 0xBF, 0xEF); // Cyan #20BFEF
+    // Board theme colors - Crystal Ice-Aqua Star Board over Natural Water
+    private static final Color PANEL_BG = new Color(0xCE, 0xF2, 0xFE);
+    private static final Color PANEL_BG_BOTTOM = new Color(0x78, 0xCF, 0xF4);
+    private static final Color BOARD_GRADIENT_TOP = new Color(0xF4, 0xFB, 0xFF);
+    private static final Color BOARD_GRADIENT_BOTTOM = new Color(0xD8, 0xF1, 0xFD);
+    private static final Color BOARD_OUTER_RIM = new Color(0x02, 0x84, 0xC7);
+    private static final Color BOARD_INNER_BORDER = new Color(0x06, 0xB6, 0xD4);
 
-    private static final Color HOLE_WELL = new Color(0xEE, 0xF2, 0xF8);
-    private static final Color HOLE_RIM = new Color(0xD0, 0xDE, 0xEB);
-    private static final Color HOLE_SHADOW = new Color(0x0F, 0x17, 0x2A, 30);
+    private static final Color HOLE_WELL = new Color(0xE1, 0xF0, 0xFA);
+    private static final Color HOLE_RIM = new Color(0xB8, 0xDC, 0xEE);
+    private static final Color HOLE_SHADOW = new Color(0x0A, 0x25, 0x40, 28);
 
-    // Candy-style move highlights
-    private static final Color SELECT_GLOW = CANDY_YELLOW;   // #FFD21F Selected piece
-    private static final Color HOP_COLOR = CANDY_CYAN;       // #20BFEF Valid normal hop
-    private static final Color JUMP_COLOR = CANDY_PURPLE;    // #8E44E8 Possible jump (◎)
-    private static final Color LAST_MOVE_COLOR = CANDY_GREEN;// #45C85A Successful move
-    private static final Color WARNING_COLOR = CANDY_ORANGE; // #FF8A00 Warning
-    private static final Color INVALID_COLOR = CANDY_RED;    // #F44336 Invalid action
+    // Move highlights
+    private static final Color SELECT_GLOW = CANDY_YELLOW;   // Selected piece
+    private static final Color HOP_COLOR = CANDY_CYAN;       // Valid normal hop
+    private static final Color JUMP_COLOR = CANDY_PURPLE;    // Possible jump (◎)
+    private static final Color LAST_MOVE_COLOR = CANDY_GREEN;// Successful move
+    private static final Color WARNING_COLOR = CANDY_ORANGE; // Warning
+    private static final Color INVALID_COLOR = CANDY_RED;    // Invalid action
 
     private static final int[][] DIRECTIONS = {
             {-1, -1}, {-1, 1},
@@ -95,12 +95,21 @@ public class BoardPanel extends JPanel {
 
     private BoardState state = BoardState.parse(null);
     private final Map<String, Color> playerColors = new LinkedHashMap<>();
+    private final Map<Integer, Color> cornerColors = new LinkedHashMap<>();
+    private final List<String> lastPlayersList = new ArrayList<>();
+    private Integer myTargetCorner = null;
     private String currentPlayer;
     private String myUsername;
+
+    public interface BoardSoundListener {
+        void onMarbleSelected();
+        void onInvalidClick();
+    }
 
     private Integer selectedRow;
     private Integer selectedCol;
     private MoveRequestListener moveListener;
+    private BoardSoundListener soundListener;
     private boolean interactive = true;
 
     // Movement highlights: hops vs jumps
@@ -130,7 +139,7 @@ public class BoardPanel extends JPanel {
     public BoardPanel() {
         setBackground(PANEL_BG);
         setPreferredSize(new Dimension(720, 560));
-        setOpaque(true);
+        setOpaque(false);
 
         pulseTimer = new Timer(35, e -> {
             if (selectedRow != null) {
@@ -167,12 +176,39 @@ public class BoardPanel extends JPanel {
         this.moveListener = listener;
     }
 
+    public void setSoundListener(BoardSoundListener listener) {
+        this.soundListener = listener;
+    }
+
     public void setPlayers(List<String> players) {
         playerColors.clear();
-        for (int i = 0; i < players.size() && i < PALETTE.length; i++) {
-            playerColors.put(players.get(i), PALETTE[i]);
+        lastPlayersList.clear();
+        if (players != null) {
+            lastPlayersList.addAll(players);
+            for (int i = 0; i < players.size() && i < PALETTE.length; i++) {
+                playerColors.put(players.get(i), PALETTE[i]);
+            }
         }
+        rebuildCornerMappings();
         repaint();
+    }
+
+    private void rebuildCornerMappings() {
+        cornerColors.clear();
+        myTargetCorner = null;
+        if (lastPlayersList.isEmpty()) return;
+
+        int[] corners = server.games.chinesecheckers.Board.getCornersForPlayerCount(lastPlayersList.size());
+        if (corners == null) corners = new int[]{0, 3};
+
+        for (int i = 0; i < lastPlayersList.size() && i < corners.length; i++) {
+            int corner = corners[i];
+            Color c = PALETTE[i % PALETTE.length];
+            cornerColors.put(corner, c);
+            if (myUsername != null && myUsername.equals(lastPlayersList.get(i))) {
+                myTargetCorner = (corner + 3) % 6;
+            }
+        }
     }
 
     public Color getPlayerColor(String player) {
@@ -181,7 +217,12 @@ public class BoardPanel extends JPanel {
 
     public void setMyUsername(String username) {
         this.myUsername = username;
+        rebuildCornerMappings();
         repaint();
+    }
+
+    public BoardState getState() {
+        return state;
     }
 
     public void selectCell(int row, int col) {
@@ -424,6 +465,9 @@ public class BoardPanel extends JPanel {
         double cs = cellSize();
         double r = Math.max(cs * 0.38, 5);
 
+        // 0. Subtle home corner tints & target goal indicator
+        drawCornerTints(g2, r);
+
         // 1. Draw all board holes
         for (int row = 0; row < ROWS; row++) {
             for (int col = 0; col < COLS; col++) {
@@ -434,12 +478,7 @@ public class BoardPanel extends JPanel {
             }
         }
 
-        // 2. Draw last move trail
-        if (lastMoveFrom != null && lastMoveTo != null) {
-            drawLastMoveIndicator(g2, r);
-        }
-
-        // 3. Draw valid destination highlights (hops & jumps)
+        // 2. Draw valid destination highlights (hops & jumps)
         if (!validHops.isEmpty() || !validJumps.isEmpty()) {
             drawValidDestinations(g2, r);
         }
@@ -510,37 +549,67 @@ public class BoardPanel extends JPanel {
         int w = getWidth();
         int h = getHeight();
 
-        // 1. Bright Light-Blue base gradient (#BDEBFF to #A8E4FF)
-        GradientPaint bgGrad = new GradientPaint(
-                0, 0, PANEL_BG,
-                0, h, PANEL_BG_BOTTOM
-        );
-        g2.setPaint(bgGrad);
-        g2.fillRect(0, 0, w, h);
-
-        // 2. Cheerful colorful ambient corner glows (Cyan & Purple)
-        g2.setColor(new Color(0x20, 0xBF, 0xEF, 35));
-        g2.fillOval(-100, -100, 320, 320);
-        g2.setColor(new Color(0x8E, 0x44, 0xE8, 25));
-        g2.fillOval(w - 220, h - 220, 320, 320);
-
-        // 3. Colorful sparkle stars in outer margins (Purple & Orange)
-        int[][] stars = {
-                {w / 10, h / 8, 4, 0}, {w * 9 / 10, h / 9, 4, 1},
-                {w / 12, h * 7 / 8, 4, 1}, {w * 11 / 12, h * 6 / 7, 4, 0},
-                {w / 5, h / 14, 3, 0}, {w * 4 / 5, h * 13 / 14, 3, 1}
-        };
-        for (int[] s : stars) {
-            int sx = s[0], sy = s[1], sz = s[2];
-            Color starCol = (s[3] == 0) ? new Color(0x8E, 0x44, 0xE8, 140) : new Color(0xFF, 0x8A, 0x00, 160);
-            g2.setColor(starCol);
-            Polygon star = new Polygon();
-            star.addPoint(sx, sy - sz);
-            star.addPoint(sx + 1, sy);
-            star.addPoint(sx, sy + sz);
-            star.addPoint(sx - 1, sy);
-            g2.fillPolygon(star);
+        if (isOpaque()) {
+            GradientPaint bgGrad = new GradientPaint(
+                    0, 0, PANEL_BG,
+                    0, h, PANEL_BG_BOTTOM
+            );
+            g2.setPaint(bgGrad);
+            g2.fillRect(0, 0, w, h);
         }
+
+        // Soft oceanic sunlit halo centered behind the floating star board
+        float radius = (float) Math.max(200, Math.min(w, h) * 0.52);
+        RadialGradientPaint halo = new RadialGradientPaint(
+                new Point2D.Double(w / 2.0, h / 2.0),
+                radius,
+                new float[]{0f, 0.55f, 1f},
+                new Color[]{
+                        new Color(0xEC, 0xFE, 0xFF, 85),
+                        new Color(0x7D, 0xD3, 0xFC, 35),
+                        new Color(0x7D, 0xD3, 0xFC, 0)
+                }
+        );
+        g2.setPaint(halo);
+        g2.fillOval((int) (w / 2.0 - radius), (int) (h / 2.0 - radius), (int) (radius * 2), (int) (radius * 2));
+    }
+
+    private void drawCornerTints(Graphics2D g2, double r) {
+        if (cornerColors.isEmpty() && myTargetCorner == null) return;
+
+        Stroke oldStroke = g2.getStroke();
+        for (int corner = 0; corner < 6; corner++) {
+            Color tintCol = cornerColors.get(corner);
+            boolean isMyTarget = (myTargetCorner != null && myTargetCorner == corner);
+            if (tintCol == null && !isMyTarget) continue;
+
+            int[][] cells = server.games.chinesecheckers.Board.getCornerPositions(corner);
+            if (cells == null || cells.length < 10) continue;
+
+            Point v0 = toPixel(cells[0][0], cells[0][1]);
+            Point v1 = toPixel(cells[6][0], cells[6][1]);
+            Point v2 = toPixel(cells[9][0], cells[9][1]);
+            double cx = (v0.x + v1.x + v2.x) / 3.0;
+            double cy = (v0.y + v1.y + v2.y) / 3.0;
+            Polygon tri = scaledPolygon(new Point[]{v0, v1, v2}, cx, cy, r * 1.18);
+
+            if (tintCol != null) {
+                g2.setColor(new Color(tintCol.getRed(), tintCol.getGreen(), tintCol.getBlue(), 24));
+                g2.fillPolygon(tri);
+
+                g2.setColor(new Color(tintCol.getRed(), tintCol.getGreen(), tintCol.getBlue(), 75));
+                g2.setStroke(new BasicStroke(1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.drawPolygon(tri);
+            }
+
+            if (isMyTarget) {
+                float[] dash = {5f, 4f};
+                g2.setColor(new Color(0x02, 0x84, 0xC7, 175));
+                g2.setStroke(new BasicStroke(2.0f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10f, dash, 0f));
+                g2.drawPolygon(tri);
+            }
+        }
+        g2.setStroke(oldStroke);
     }
 
     private void drawBoardCard(Graphics2D g2) {
@@ -706,75 +775,6 @@ public class BoardPanel extends JPanel {
         g2.setStroke(oldStroke);
     }
 
-    private void drawLastMoveIndicator(Graphics2D g2, double r) {
-        if (lastMovePath == null || lastMovePath.size() < 2) {
-            if (lastMoveFrom == null || lastMoveTo == null) return;
-            lastMovePath = findMovePath(lastMoveFrom.x, lastMoveFrom.y, lastMoveTo.x, lastMoveTo.y);
-        }
-
-        Stroke oldStroke = g2.getStroke();
-        float[] dash = {6f, 6f};
-
-        // 1. Dashed connection trails connecting EACH waypoint segment (not a straight line)
-        g2.setColor(new Color(LAST_MOVE_COLOR.getRed(), LAST_MOVE_COLOR.getGreen(), LAST_MOVE_COLOR.getBlue(), 180));
-        g2.setStroke(new BasicStroke(2.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10f, dash, 0f));
-        for (int i = 0; i < lastMovePath.size() - 1; i++) {
-            Point pA = toPixel(lastMovePath.get(i).x, lastMovePath.get(i).y);
-            Point pB = toPixel(lastMovePath.get(i + 1).x, lastMovePath.get(i + 1).y);
-            g2.drawLine(pA.x, pA.y, pB.x, pB.y);
-        }
-
-        // 2. Origin ring at P0 (dashed green ring)
-        Point pFrom = toPixel(lastMovePath.get(0).x, lastMovePath.get(0).y);
-        g2.setColor(new Color(LAST_MOVE_COLOR.getRed(), LAST_MOVE_COLOR.getGreen(), LAST_MOVE_COLOR.getBlue(), 200));
-        g2.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10f, dash, 0f));
-        g2.drawOval((int) Math.round(pFrom.x - r * 0.72), (int) Math.round(pFrom.y - r * 0.72),
-                (int) Math.round(1.44 * r), (int) Math.round(1.44 * r));
-
-        // 3. Show each intermediate multiple jump point with distinct marker and step number
-        for (int i = 1; i < lastMovePath.size() - 1; i++) {
-            Point pMid = toPixel(lastMovePath.get(i).x, lastMovePath.get(i).y);
-            double midR = r * 0.65;
-
-            // Soft glowing disc
-            g2.setColor(new Color(LAST_MOVE_COLOR.getRed(), LAST_MOVE_COLOR.getGreen(), LAST_MOVE_COLOR.getBlue(), 60));
-            g2.fillOval((int) Math.round(pMid.x - midR), (int) Math.round(pMid.y - midR),
-                    (int) Math.round(2 * midR), (int) Math.round(2 * midR));
-
-            // Dashed green waypoint ring
-            g2.setColor(LAST_MOVE_COLOR);
-            g2.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 10f, dash, 0f));
-            g2.drawOval((int) Math.round(pMid.x - midR), (int) Math.round(pMid.y - midR),
-                    (int) Math.round(2 * midR), (int) Math.round(2 * midR));
-
-            // Center pip
-            double pipR = r * 0.22;
-            g2.fillOval((int) Math.round(pMid.x - pipR), (int) Math.round(pMid.y - pipR),
-                    (int) Math.round(2 * pipR), (int) Math.round(2 * pipR));
-
-            // Badge number showing hop order (1, 2, ...)
-            g2.setFont(new Font("SansSerif", Font.BOLD, (int) Math.max(10, Math.round(r * 0.58))));
-            String stepStr = String.valueOf(i);
-            FontMetrics fm = g2.getFontMetrics();
-            int sx = pMid.x - fm.stringWidth(stepStr) / 2;
-            int sy = pMid.y + fm.getAscent() / 2 - 1;
-
-            g2.setColor(new Color(0, 0, 0, 180));
-            g2.drawString(stepStr, sx + 1, sy + 1);
-            g2.setColor(Color.WHITE);
-            g2.drawString(stepStr, sx, sy);
-        }
-
-        // 4. Landing ring at final destination (solid bright Green #34C759)
-        Point pTo = toPixel(lastMovePath.get(lastMovePath.size() - 1).x, lastMovePath.get(lastMovePath.size() - 1).y);
-        g2.setColor(LAST_MOVE_COLOR);
-        g2.setStroke(new BasicStroke(2.8f));
-        g2.drawOval((int) Math.round(pTo.x - r - 4), (int) Math.round(pTo.y - r - 4),
-                (int) Math.round(2 * r + 8), (int) Math.round(2 * r + 8));
-
-        g2.setStroke(oldStroke);
-    }
-
     private void recalculateValidDestinations() {
         validHops.clear();
         validJumps.clear();
@@ -928,35 +928,47 @@ public class BoardPanel extends JPanel {
     private void drawBoardCaption(Graphics2D g2) {
         if (currentPlayer == null) return;
 
-        String text = currentPlayer.equals(myUsername)
-                ? "YOUR TURN"
-                : "TURN: " + currentPlayer;
+        boolean isMine = currentPlayer.equals(myUsername);
+        String text = isMine ? "YOUR TURN" : ("TURN: " + currentPlayer);
+        Color dotCol = playerColors.getOrDefault(currentPlayer, CANDY_PURPLE);
 
         Font old = g2.getFont();
         g2.setFont(new Font("SansSerif", Font.BOLD, 12));
 
         FontMetrics fm = g2.getFontMetrics();
-        int width = fm.stringWidth(text) + 26;
+        int dotSize = 9;
+        int width = fm.stringWidth(text) + dotSize + 34;
         int x = (getWidth() - width) / 2;
-        int y = getHeight() - 16;
+        int y = getHeight() - 14;
+        int pillY = y - fm.getAscent() - 2;
+        int pillH = fm.getHeight() + 6;
 
-        // Soft drop shadow
-        g2.setColor(new Color(0, 0, 0, 16));
-        g2.fillRoundRect(x - 1, y - fm.getAscent() + 1, width + 2, fm.getHeight() + 5, 16, 16);
+        // Soft oceanic drop shadow
+        g2.setColor(new Color(0x0A, 0x25, 0x40, 22));
+        g2.fillRoundRect(x - 1, pillY + 2, width + 2, pillH, pillH, pillH);
 
-        // Clean white pill
-        g2.setColor(new Color(255, 255, 255, 250));
-        g2.fillRoundRect(x, y - fm.getAscent(), width, fm.getHeight() + 4, 16, 16);
+        // Frosted ice-aqua pill
+        GradientPaint pillGrad = new GradientPaint(0, pillY, new Color(0xF2, 0xFB, 0xFF, 245),
+                0, pillY + pillH, new Color(0xD8, 0xF1, 0xFD, 245));
+        g2.setPaint(pillGrad);
+        g2.fillRoundRect(x, pillY, width, pillH, pillH, pillH);
 
-        // Border: Purple accent if active player is me, else light candy border #F0DDE8
-        boolean isMine = currentPlayer.equals(myUsername);
-        g2.setColor(isMine ? CANDY_PURPLE : new Color(0xF0DDE8));
-        g2.setStroke(new BasicStroke(1.4f));
-        g2.drawRoundRect(x, y - fm.getAscent(), width, fm.getHeight() + 4, 16, 16);
+        // Border: Ocean Azure if my turn, else pale water border
+        g2.setColor(isMine ? CANDY_PURPLE : new Color(0x7D, 0xD3, 0xFC));
+        g2.setStroke(new BasicStroke(isMine ? 1.8f : 1.3f));
+        g2.drawRoundRect(x, pillY, width, pillH, pillH, pillH);
 
-        // Dark plum text for high contrast readability
-        g2.setColor(isMine ? CANDY_PURPLE : new Color(0x2D2340));
-        g2.drawString(text, x + 13, y);
+        // Team marble dot
+        int dx = x + 11;
+        int dy = pillY + (pillH - dotSize) / 2;
+        g2.setColor(dotCol);
+        g2.fillOval(dx, dy, dotSize, dotSize);
+        g2.setColor(new Color(255, 255, 255, 190));
+        g2.fillOval(dx + 2, dy + 2, 3, 3);
+
+        // High contrast navy text
+        g2.setColor(isMine ? CANDY_PURPLE : new Color(0x0A, 0x25, 0x40));
+        g2.drawString(text, dx + dotSize + 8, y + 1);
 
         g2.setFont(old);
     }
@@ -982,6 +994,7 @@ public class BoardPanel extends JPanel {
                 selectedCol = col;
                 recalculateValidDestinations();
                 if (!pulseTimer.isRunning()) pulseTimer.start();
+                if (soundListener != null) soundListener.onMarbleSelected();
                 repaint();
             }
             return;
@@ -1004,6 +1017,7 @@ public class BoardPanel extends JPanel {
             selectedCol = col;
             recalculateValidDestinations();
             if (!pulseTimer.isRunning()) pulseTimer.start();
+            if (soundListener != null) soundListener.onMarbleSelected();
             repaint();
             return;
         }
@@ -1049,6 +1063,8 @@ public class BoardPanel extends JPanel {
         // Immediately perform move if a valid highlighted destination was clicked
         if (isValidDestination && moveListener != null) {
             moveListener.onMoveRequested(fromR, fromC, row, col);
+        } else if (!isValidDestination && soundListener != null) {
+            soundListener.onInvalidClick();
         }
     }
 

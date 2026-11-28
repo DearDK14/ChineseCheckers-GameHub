@@ -1,13 +1,22 @@
 package server.authentication;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.security.spec.InvalidKeySpecException;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
 
 public class AuthManager {
 
@@ -23,7 +32,19 @@ public class AuthManager {
     private static final int MIN_PASSWORD_LENGTH = 4;
     private static final int MAX_PASSWORD_LENGTH = 128;
 
+    private static final int PBKDF2_ITERATIONS = 65536;
+    private static final int PBKDF2_KEY_BITS = 256;
+    private static final String PBKDF2_PREFIX = "pbkdf2$";
+
+    private static final int MAX_FAILED_LOGINS = 8;
+    private static final long LOGIN_LOCKOUT_MILLIS = 15_000L;
+
     private static final SecureRandom RANDOM = new SecureRandom();
+
+    private static class FailedLoginTracker {
+        int attempts;
+        long lockedUntil;
+    }
 
     private static class StoredCredential {
         final String salt;
@@ -45,12 +66,23 @@ public class AuthManager {
         }
     }
 
+    private final Path storageFile;
     private final Map<String, StoredCredential> users;
     private final Map<String, Session> sessions;
+    private final Map<String, FailedLoginTracker> failedLogins;
 
     public AuthManager() {
-        users = new ConcurrentHashMap<>();
-        sessions = new ConcurrentHashMap<>();
+        this(null);
+    }
+
+    public AuthManager(Path storageFile) {
+        this.storageFile = storageFile;
+        this.users = new ConcurrentHashMap<>();
+        this.sessions = new ConcurrentHashMap<>();
+        this.failedLogins = new ConcurrentHashMap<>();
+        if (storageFile != null) {
+            loadFromFile();
+        }
     }
 
     public synchronized boolean register(String username, String password) {
@@ -63,7 +95,9 @@ public class AuthManager {
             return false;
         }
 
-        users.put(username, hashPassword(password));
+        StoredCredential credential = hashPassword(password);
+        users.put(username, credential);
+        appendToFile(username, credential);
 
         return true;
     }
@@ -74,17 +108,49 @@ public class AuthManager {
             return null;
         }
 
-        StoredCredential stored = users.get(username);
-
-        if (stored == null || !verifyPassword(password, stored)) {
+        long now = System.currentTimeMillis();
+        FailedLoginTracker tracker = failedLogins.get(username);
+        if (tracker != null && now < tracker.lockedUntil) {
             return null;
         }
 
+        StoredCredential stored = users.get(username);
+
+        if (stored == null || !verifyPassword(password, stored)) {
+            recordFailedLogin(username, now);
+            return null;
+        }
+
+        failedLogins.remove(username);
+
+        // Transparently upgrade legacy SHA-256 credentials to PBKDF2 on login
+        if (!stored.hash.startsWith(PBKDF2_PREFIX)) {
+            StoredCredential upgraded = hashPassword(password);
+            users.put(username, upgraded);
+            rewriteAllUsersToFile();
+        }
+
+        pruneExpiredSessions(now);
         String sessionId = UUID.randomUUID().toString();
 
         sessions.put(sessionId, new Session(username));
 
         return sessionId;
+    }
+
+    private void recordFailedLogin(String username, long now) {
+        FailedLoginTracker tracker = failedLogins.computeIfAbsent(username, k -> new FailedLoginTracker());
+        if (now >= tracker.lockedUntil && tracker.attempts >= MAX_FAILED_LOGINS) {
+            tracker.attempts = 0;
+        }
+        tracker.attempts++;
+        if (tracker.attempts >= MAX_FAILED_LOGINS) {
+            tracker.lockedUntil = now + LOGIN_LOCKOUT_MILLIS;
+        }
+    }
+
+    private void pruneExpiredSessions(long now) {
+        sessions.entrySet().removeIf(entry -> now - entry.getValue().lastActive > SESSION_TTL_MILLIS);
     }
 
     public synchronized boolean logout(String sessionId) {
@@ -141,13 +207,9 @@ public class AuthManager {
     }
 
     // ------------------------------------------------------------------
-    // Password hashing: salted single-round SHA-256 is intentionally
-    // simple here (no external crypto libraries are reachable from
-    // this sandbox), but it already ensures passwords are never
-    // stored or logged in plain text and that two users with the same
-    // password get different stored hashes. For a production
-    // deployment, swap this for bcrypt/argon2 via a real crypto
-    // dependency.
+    // Password hashing: salted PBKDF2WithHmacSHA256 (65,536 iterations,
+    // 256-bit key) using Java's built-in JCA provider, with fallback
+    // verification and transparent upgrade for any legacy SHA-256 hashes.
     // ------------------------------------------------------------------
 
     private StoredCredential hashPassword(String password) {
@@ -156,14 +218,40 @@ public class AuthManager {
         RANDOM.nextBytes(saltBytes);
 
         String salt = Base64.getEncoder().encodeToString(saltBytes);
-        String hash = sha256(salt + password);
+        String derived = pbkdf2(password, saltBytes, PBKDF2_ITERATIONS);
 
-        return new StoredCredential(salt, hash);
+        return new StoredCredential(salt, PBKDF2_PREFIX + PBKDF2_ITERATIONS + "$" + derived);
     }
 
     private boolean verifyPassword(String password, StoredCredential stored) {
+        if (stored.hash.startsWith(PBKDF2_PREFIX)) {
+            String[] parts = stored.hash.split("\\$", 3);
+            if (parts.length != 3) {
+                return false;
+            }
+            try {
+                int iterations = Integer.parseInt(parts[1]);
+                byte[] saltBytes = Base64.getDecoder().decode(stored.salt);
+                String candidate = pbkdf2(password, saltBytes, iterations);
+                return constantTimeEquals(candidate, parts[2]);
+            } catch (IllegalArgumentException e) {
+                return false;
+            }
+        }
         String candidate = sha256(stored.salt + password);
         return constantTimeEquals(candidate, stored.hash);
+    }
+
+    private String pbkdf2(String password, byte[] saltBytes, int iterations) {
+        try {
+            PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), saltBytes, iterations, PBKDF2_KEY_BITS);
+            SecretKeyFactory skf = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+            byte[] derived = skf.generateSecret(spec).getEncoded();
+            spec.clearPassword();
+            return Base64.getEncoder().encodeToString(derived);
+        } catch (NoSuchAlgorithmException | InvalidKeySpecException e) {
+            throw new IllegalStateException("PBKDF2WithHmacSHA256 unavailable", e);
+        }
     }
 
     private String sha256(String input) {
@@ -191,6 +279,71 @@ public class AuthManager {
         }
 
         return diff == 0;
+    }
+
+    private void loadFromFile() {
+        if (!Files.exists(storageFile)) {
+            return;
+        }
+        try {
+            List<String> lines = Files.readAllLines(storageFile, StandardCharsets.UTF_8);
+            for (String line : lines) {
+                if (line == null || line.trim().isEmpty()) {
+                    continue;
+                }
+                String[] parts = line.split("\\|", 3);
+                if (parts.length == 3 && isValidUsername(parts[0])
+                        && !parts[1].isEmpty() && !parts[2].isEmpty()) {
+                    users.put(parts[0], new StoredCredential(parts[1], parts[2]));
+                }
+            }
+        } catch (IOException e) {
+            System.err.println("Warning: could not load persisted accounts from " + storageFile + ": " + e.getMessage());
+        }
+    }
+
+    private void appendToFile(String username, StoredCredential cred) {
+        if (storageFile == null) {
+            return;
+        }
+        try {
+            Path parent = storageFile.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            String entry = username + "|" + cred.salt + "|" + cred.hash + System.lineSeparator();
+            Files.writeString(storageFile, entry, StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (IOException e) {
+            System.err.println("Warning: could not persist account to " + storageFile + ": " + e.getMessage());
+        }
+    }
+
+    private void rewriteAllUsersToFile() {
+        if (storageFile == null) {
+            return;
+        }
+        try {
+            Path parent = storageFile.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            StringBuilder sb = new StringBuilder();
+            for (Map.Entry<String, StoredCredential> e : users.entrySet()) {
+                sb.append(e.getKey()).append("|")
+                        .append(e.getValue().salt).append("|")
+                        .append(e.getValue().hash).append(System.lineSeparator());
+            }
+            Files.writeString(storageFile, sb.toString(), StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+        } catch (IOException e) {
+            System.err.println("Warning: could not update persisted accounts in " + storageFile + ": " + e.getMessage());
+        }
+    }
+
+    public boolean usesPbkdf2(String username) {
+        StoredCredential cred = users.get(username);
+        return cred != null && cred.hash.startsWith(PBKDF2_PREFIX);
     }
 
     public int getUserCount() {

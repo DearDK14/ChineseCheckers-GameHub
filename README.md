@@ -1,19 +1,16 @@
 # GameHub – Chinese Checkers
 
-A TCP client/server multiplayer Chinese Checkers game supporting 2–6
-players on a true 121-hole star board, with reconnect support,
-chained multi-jumps, hashed authentication, and an automated test
-suite.
+A TLS-encrypted TCP client/server multiplayer and VS Computer Chinese Checkers game supporting 2–6 players on a true 121-hole star board, featuring Natural Water Swing UI, avatar customization, match statistics, leaderboard rankings, synthesized sound effects, reconnect recovery, and an automated test suite.
 
 ## Quick start
 
 ### On Windows (CMD / PowerShell)
 ```cmd
 build.bat                           :: compiles, runs the test suite, packages jars into dist\
-java -jar dist\gamehub-server.jar   :: terminal 1
+java -jar dist\gamehub-server.jar   :: terminal 1 (starts TLS server on port 6000)
 java -jar dist\gamehub-client.jar   :: terminal 2, one per player
 ```
-`test.bat` runs just the test suite without packaging jars.
+`test.bat` runs just the automated test suite without packaging JARs.
 
 ### On Linux / macOS / Git Bash
 ```bash
@@ -21,72 +18,35 @@ java -jar dist\gamehub-client.jar   :: terminal 2, one per player
 java -jar dist/gamehub-server.jar   # terminal 1
 java -jar dist/gamehub-client.jar   # terminal 2, one per player
 ```
-`./test.sh` runs just the test suite without packaging jars.
+`./test.sh` runs just the automated test suite without packaging JARs.
 
-Requires a JDK (17+) with Swing/AWT support. The client is a desktop
-GUI app — it needs a graphical display to run (won't render over a
-plain SSH session without X forwarding).
+Requires **JDK 17+** (includes `keytool` and Swing/AWT). The client is a desktop GUI application and requires a graphical display.
 
-## What's here
+## Multi-Computer / LAN Setup
 
-- **`server/`** — auth, lobby, room, and game-logic classes, plus
-  the raw TCP networking (`GameServer`, `ClientHandler`,
-  `ServerManager`). Protocol is line-based and pipe-delimited
-  (`COMMAND|arg1|arg2|...`).
-- **`client/`** — Swing GUI (`ChineseCheckersClient`, `BoardPanel`)
-  covering connect → log in/register → lobby → room → live game,
-  including chain-jump prompts and auto-reconnect.
-- **`network/`** — `GameClient` (socket I/O) and `ServerListener`
-  (callback interface).
-- **`model/`** — `BoardState` (parses the server's board string) and
-  `RoomInfo`.
-- **`tests/`** — a dependency-free test suite (33 tests: board
-  geometry, move validation, game logic, auth, rooms, and a full
-  socket-level integration test). No JUnit — Maven Central wasn't
-  reachable from the environment this was built in, so there's a
-  ~100-line `SimpleTest` runner instead.
+1. Run `build.bat` (or `./build.sh`) to produce `dist/gamehub-server.jar` and `dist/gamehub-client.jar`.
+2. On the host machine, start the server (`java -jar dist/gamehub-server.jar`) and ensure TCP port `6000` is allowed through the host firewall.
+3. Distribute only `dist/gamehub-client.jar` to other players (do not copy `data/`, `out/`, or `.git/`).
+4. On each client machine, launch `java -jar dist/gamehub-client.jar`, open **Settings -> Server & Network**, and enter the host's LAN IP address and port `6000`.
+
+## Architecture
+
+- **`server/`** — Bounded thread-pool TCP/TLS server (`GameServer`), connection I/O with credential-masked logging (`ClientHandler`), routing (`ServerManager`), auth (`AuthManager`), match stats & leaderboard (`StatsManager`), lobby (`LobbyManager`), rooms (`RoomManager`), and Chinese Checkers engine (`Board`, `ChineseCheckersGame`, `MoveValidator`, `BotMoveHelper`).
+- **`network/`** — `TlsSupport` (auto-generated PKCS12 server keystore + client TOFU certificate fingerprint verification on `TLSv1.3`/`TLSv1.2`), `GameClient`, and `ServerListener`.
+- **`client/`** — Swing GUI (`ChineseCheckersClient`, `BoardPanel`, `AvatarRenderer`, `SoundEngine`) supporting Offline VS Computer, Online Multiplayer, Avatar DPs, Chat with context-aware AI replies, Leaderboard, and synthesized Web/JavaSound effects.
+- **`model/`** — `BoardState` and `RoomInfo`.
+- **`tests/`** — Dependency-free automated test suite (`79` tests covering board geometry, move validation, rules, PBKDF2 authentication & persistence, log sanitization, stats/leaderboard, rooms, and TLS socket integration).
 
 ## Feature notes
 
-**True 6-pointed star board.** The board is the classic 121-hole
-hexagram: a 61-cell central hexagon plus six 10-cell point
-triangles, built from two large overlapping triangles (verified by
-simulation and by unit test to produce exactly 121 cells with 6
-disjoint 10-cell corners for every player count 2–6). Win condition
-checks the corner *opposite* each player's own start, not merely
-"any" corner — an earlier version of this check was buggy and could
-falsely declare a win on turn one.
+**True 6-pointed star board.** The board is the classic 121-hole hexagram (61-cell central hexagon plus six 10-cell point triangles). Winning requires filling all 10 holes of the corner directly opposite a player's starting corner.
 
-**Chained multi-jumps.** After a jump, if another jump is available
-from the landing square, the same player must either jump again with
-that same piece or call `END_TURN` — matching standard Chinese
-Checkers rules (only jumps chain, not simple hops; pieces you jump
-over are not removed, so backtrack jumps are legitimately possible
-and the game allows them).
+**Single-Turn Multi-Jumps.** `MoveValidator` computes both adjacent 1-step hops and complete reachable jump chains (including multi-hop zig-zag jumps over any players' marbles without capturing/removing jumped marbles). Selecting any valid hop or multi-jump destination executes the full move (animating through each intermediate landing point) and immediately advances the turn to the next player — matching both `ChineseCheckersGame` and the automated test suite.
 
-**Reconnect.** An unexpected disconnect keeps the player's session,
-lobby presence, and room membership alive for a 20-second grace
-window. The client auto-retries in the background and sends
-`RESUME|sessionId`; the server cancels the pending cleanup, rebinds
-the session to the new connection, and re-sends current room/game
-state so the UI picks up where it left off.
+**Reconnect & Grace Window.** An unexpected disconnect keeps the player's session, lobby presence, and room membership alive for a 20-second grace window. The client automatically retries in the background and sends `RESUME|sessionId`, allowing `ServerManager` to rebind the session and resend room/game state.
 
-**Security.** Passwords are salted and SHA-256 hashed (never stored
-or logged in plain text). Sessions expire after 2 hours of
-inactivity. Usernames/passwords are validated server-side (also
-closes a real bug: a `|` in a username would have corrupted the
-wire protocol's delimiter-based framing).
-
-## Known limitations / possible next steps
-
-- 4- and 5-player corner assignments are a reasonable convention
-  (documented in `Board.java`), not an official rule — Chinese
-  Checkers doesn't have one universally agreed layout for those
-  counts.
-- No spectator mode, matchmaking/skill rating, or game history.
-- Password hashing is single-round salted SHA-256, not
-  bcrypt/argon2, since no external crypto dependency was reachable
-  from this build environment — fine for a hobby project, swap it
-  out before any real-world deployment.
-- No TLS — traffic is plain TCP, suitable for a LAN or trusted
-  network, not the public internet as-is.
+**Security & Persistence.**
+- **Log Sanitization:** `ClientHandler.sanitizeForLog` masks passwords in `LOGIN`/`REGISTER` commands and session tokens in `RESUME` commands before writing server logs.
+- **Strong Password Hashing:** `AuthManager` uses salted **`PBKDF2WithHmacSHA256`** (65,536 iterations, 256-bit derived key, per-user 16-byte `SecureRandom` salt) with temporary failed-login throttling and transparent upgrade for legacy hashes.
+- **TLS Encryption:** Connections default to `TLSv1.3` / `TLSv1.2` (`SSLSocket` / `SSLServerSocket`). The server auto-generates `data/server-keystore.p12` on first startup via JDK `keytool`. (Plain TCP debugging can be opted into with `-Dgamehub.tls=false` on both server and client.)
+- **Data Storage:** Verified accounts (`data/accounts.db`), ranked online stats (`data/stats.db`), and server keys live under `data/` (excluded from Git via `.gitignore`).

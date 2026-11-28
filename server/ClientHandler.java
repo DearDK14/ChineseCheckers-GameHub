@@ -2,6 +2,7 @@ package server;
 
 import java.io.*;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 
 public class ClientHandler implements Runnable {
 
@@ -21,12 +22,16 @@ public class ClientHandler implements Runnable {
         try {
             input = new BufferedReader(
                     new InputStreamReader(
-                            socket.getInputStream()
+                            socket.getInputStream(),
+                            StandardCharsets.UTF_8
                     )
             );
 
             output = new PrintWriter(
-                    socket.getOutputStream(),
+                    new OutputStreamWriter(
+                            socket.getOutputStream(),
+                            StandardCharsets.UTF_8
+                    ),
                     true
             );
 
@@ -57,7 +62,7 @@ public class ClientHandler implements Runnable {
                 }
 
                 System.out.println(
-                        "Client: " + message
+                        "Client: " + sanitizeForLog(message)
                 );
 
                 serverManager.handleMessage(
@@ -88,6 +93,26 @@ public class ClientHandler implements Runnable {
 
     public Socket getSocket() {
         return socket;
+    }
+
+    /**
+     * Masks sensitive fields (passwords in LOGIN/REGISTER and session tokens in RESUME)
+     * before printing incoming wire messages to server logs.
+     */
+    public static String sanitizeForLog(String message) {
+        if (message == null || message.isEmpty()) {
+            return "";
+        }
+        String[] parts = message.split("\\|", 4);
+        String cmd = parts[0].toUpperCase();
+        if ("LOGIN".equals(cmd) || "REGISTER".equals(cmd)) {
+            String user = parts.length >= 2 ? parts[1] : "";
+            return parts[0] + "|" + user + "|***";
+        }
+        if ("RESUME".equals(cmd)) {
+            return parts[0] + "|***";
+        }
+        return message;
     }
 
     private void closeConnection() {

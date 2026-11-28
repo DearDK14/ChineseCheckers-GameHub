@@ -16,6 +16,7 @@ public class GameClient {
 
     private final String host;
     private final int port;
+    private final boolean useTls;
 
     private Socket socket;
     private BufferedReader input;
@@ -27,18 +28,27 @@ public class GameClient {
     private ServerListener listener;
 
     public GameClient(String host, int port) {
+        this(host, port, TlsSupport.isTlsEnabledByDefault());
+    }
+
+    public GameClient(String host, int port, boolean useTls) {
         this.host = host;
         this.port = port;
+        this.useTls = useTls;
     }
 
     public void setListener(ServerListener listener) {
         this.listener = listener;
     }
 
-    /** Opens the socket and starts the background reader thread. */
+    public boolean isEncrypted() {
+        return useTls;
+    }
+
+    /** Opens the socket (TLS-encrypted by default) and starts the background reader thread. */
     public void connect() throws IOException {
 
-        socket = new Socket(host, port);
+        socket = useTls ? TlsSupport.createClientSocket(host, port) : new Socket(host, port);
 
         input = new BufferedReader(
                 new InputStreamReader(

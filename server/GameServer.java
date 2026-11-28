@@ -1,18 +1,72 @@
 package server;
 
+import network.TlsSupport;
 
 import java.io.IOException;
+import java.io.PrintWriter;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class GameServer {
 
-    private static final int PORT = 6000;
+    private static final int DEFAULT_PORT = 6000;
+    private static final int CORE_THREADS = 4;
+    private static final int MAX_CLIENTS = 64;
+    private static final int QUEUE_CAPACITY = 32;
 
+    private final int port;
+    private final boolean useTls;
+    private final Path keystorePath;
     private final ServerManager serverManager;
+    private final ExecutorService clientPool;
+
+    private volatile boolean running;
+    private ServerSocket serverSocket;
 
     public GameServer() {
-        serverManager = new ServerManager();
+        this(DEFAULT_PORT, TlsSupport.isTlsEnabledByDefault(),
+                Path.of("data", "accounts.db"),
+                Path.of("data", "stats.db"),
+                Path.of("data", "server-keystore.p12"));
+    }
+
+    public GameServer(int port, boolean useTls, Path accountsFile, Path statsFile, Path keystorePath) {
+        this.port = port;
+        this.useTls = useTls;
+        this.keystorePath = keystorePath;
+        this.serverManager = new ServerManager(accountsFile, statsFile);
+
+        AtomicInteger threadCounter = new AtomicInteger(1);
+        ThreadFactory factory = runnable -> {
+            Thread thread = new Thread(runnable, "gamehub-client-" + threadCounter.getAndIncrement());
+            thread.setDaemon(true);
+            return thread;
+        };
+        this.clientPool = new ThreadPoolExecutor(
+                CORE_THREADS,
+                MAX_CLIENTS,
+                60L,
+                TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(QUEUE_CAPACITY),
+                factory
+        );
+    }
+
+    public int getBoundPort() {
+        return serverSocket != null ? serverSocket.getLocalPort() : port;
+    }
+
+    public ServerManager getServerManager() {
+        return serverManager;
     }
 
     public void start() {
@@ -21,44 +75,73 @@ public class GameServer {
         System.out.println("        GAMEHUB SERVER");
         System.out.println("=================================");
 
-        try (ServerSocket serverSocket = new ServerSocket(PORT)) {
+        try (ServerSocket socket = openServerSocket()) {
+            this.serverSocket = socket;
+            this.running = true;
 
             System.out.println("Server started successfully!");
             System.out.println("Waiting for players...");
-            System.out.println("Port: " + PORT);
+            System.out.println("Port: " + socket.getLocalPort()
+                    + (useTls ? " (TLSv1.3/TLSv1.2 enabled)" : " (Plain TCP mode)"));
 
-            while (true) {
+            while (running) {
+                Socket clientSocket;
+                try {
+                    clientSocket = socket.accept();
+                } catch (IOException acceptErr) {
+                    if (!running) {
+                        break;
+                    }
+                    throw acceptErr;
+                }
 
-                Socket clientSocket = serverSocket.accept();
+                System.out.println("New client connected: " + clientSocket.getInetAddress());
 
-                System.out.println(
-                        "New client connected: "
-                        + clientSocket.getInetAddress()
-                );
-
-                ClientHandler clientHandler =
-                        new ClientHandler(
-                                clientSocket,
-                                serverManager
-                        );
-
-                Thread clientThread =
-                        new Thread(clientHandler);
-
-                clientThread.start();
+                ClientHandler clientHandler = new ClientHandler(clientSocket, serverManager);
+                try {
+                    clientPool.execute(clientHandler);
+                } catch (RejectedExecutionException full) {
+                    System.err.println("Client capacity reached; rejecting connection from "
+                            + clientSocket.getInetAddress());
+                    rejectBusyClient(clientSocket);
+                }
             }
 
         } catch (IOException e) {
-
-            System.out.println(
-                    "Server error: " + e.getMessage()
-            );
+            if (running) {
+                System.out.println("Server error: " + e.getMessage());
+            }
+        } finally {
+            stop();
         }
+    }
+
+    private ServerSocket openServerSocket() throws IOException {
+        return useTls ? TlsSupport.createServerSocket(port, keystorePath) : new ServerSocket(port);
+    }
+
+    private void rejectBusyClient(Socket clientSocket) {
+        try (Socket s = clientSocket;
+             PrintWriter pw = new PrintWriter(s.getOutputStream(), true, StandardCharsets.UTF_8)) {
+            pw.println("ERROR|Server is at capacity. Please try again later.");
+        } catch (IOException ignored) {}
+    }
+
+    public void stop() {
+        running = false;
+        if (serverSocket != null && !serverSocket.isClosed()) {
+            try {
+                serverSocket.close();
+            } catch (IOException ignored) {}
+        }
+        clientPool.shutdownNow();
+        serverManager.shutdown();
     }
 
     public static void main(String[] args) {
 
         GameServer server = new GameServer();
+        Runtime.getRuntime().addShutdownHook(new Thread(server::stop, "gamehub-shutdown"));
         server.start();
     }
 }

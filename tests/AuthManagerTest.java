@@ -1,6 +1,13 @@
 package tests;
 
+import server.ClientHandler;
 import server.authentication.AuthManager;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.Base64;
 
 import static tests.SimpleTest.*;
 
@@ -77,5 +84,81 @@ public class AuthManagerTest {
         assertNotNull("dave should be able to log in", daveSession);
         assertNotNull("erin should be able to log in", erinSession);
         assertFalse("sessions should be distinct", daveSession.equals(erinSession));
+    }
+
+    public void testPersistenceAcrossRestarts() throws Exception {
+
+        Path tempFile = Files.createTempFile("cc-accounts-", ".db");
+        try {
+            AuthManager first = new AuthManager(tempFile);
+            assertTrue("persisted registration should succeed", first.register("persist_u", "secret123"));
+            assertFalse("duplicate persisted registration should fail", first.register("persist_u", "otherpass"));
+
+            AuthManager restarted = new AuthManager(tempFile);
+            assertEquals("restarted manager should load user count", 1, restarted.getUserCount());
+            assertNotNull("restarted manager should authenticate persisted user",
+                    restarted.login("persist_u", "secret123"));
+            assertNull("restarted manager should reject wrong password",
+                    restarted.login("persist_u", "wrongpass"));
+            assertFalse("restarted manager should reject duplicate registration",
+                    restarted.register("persist_u", "newpass"));
+        } finally {
+            Files.deleteIfExists(tempFile);
+        }
+    }
+
+    public void testPbkdf2HashingAndLegacySha256Upgrade() throws Exception {
+        AuthManager mem = new AuthManager();
+        assertTrue("PBKDF2 registration should succeed", mem.register("pbk_user", "StrongPass!1"));
+        assertTrue("newly registered account must use PBKDF2", mem.usesPbkdf2("pbk_user"));
+
+        Path tempFile = Files.createTempFile("cc-legacy-", ".db");
+        try {
+            String salt = Base64.getEncoder().encodeToString("0123456789abcdef".getBytes(StandardCharsets.UTF_8));
+            byte[] shaBytes = MessageDigest.getInstance("SHA-256")
+                    .digest((salt + "legacyPass99").getBytes(StandardCharsets.UTF_8));
+            String legacyHash = Base64.getEncoder().encodeToString(shaBytes);
+            Files.writeString(tempFile, "legacy_u|" + salt + "|" + legacyHash + System.lineSeparator(),
+                    StandardCharsets.UTF_8);
+
+            AuthManager auth = new AuthManager(tempFile);
+            assertFalse("loaded legacy hash starts non-PBKDF2", auth.usesPbkdf2("legacy_u"));
+            assertNotNull("legacy password should still authenticate", auth.login("legacy_u", "legacyPass99"));
+            assertTrue("successful login should upgrade hash to PBKDF2", auth.usesPbkdf2("legacy_u"));
+
+            AuthManager reloaded = new AuthManager(tempFile);
+            assertTrue("reloaded account file should preserve upgraded PBKDF2 hash", reloaded.usesPbkdf2("legacy_u"));
+            assertNotNull("upgraded password should log in cleanly", reloaded.login("legacy_u", "legacyPass99"));
+        } finally {
+            Files.deleteIfExists(tempFile);
+        }
+    }
+
+    public void testFailedLoginLockout() {
+        AuthManager auth = new AuthManager();
+        auth.register("lock_u", "rightPass1");
+
+        for (int i = 0; i < 8; i++) {
+            assertNull("wrong password should fail", auth.login("lock_u", "wrongPass" + i));
+        }
+        assertNull("account should be temporarily locked out even with valid password",
+                auth.login("lock_u", "rightPass1"));
+    }
+
+    public void testServerLogSanitizationMasksSecrets() {
+        String loginMasked = ClientHandler.sanitizeForLog("LOGIN|alice_1|SuperSecret99");
+        assertEquals("login log should mask password", "LOGIN|alice_1|***", loginMasked);
+        assertFalse("login log must not contain password", loginMasked.contains("SuperSecret99"));
+
+        String regMasked = ClientHandler.sanitizeForLog("REGISTER|bob_2|MyPass!23");
+        assertEquals("register log should mask password", "REGISTER|bob_2|***", regMasked);
+        assertFalse("register log must not contain password", regMasked.contains("MyPass!23"));
+
+        String resumeMasked = ClientHandler.sanitizeForLog("RESUME|1234-5678-secret-session");
+        assertEquals("resume log should mask session token", "RESUME|***", resumeMasked);
+        assertFalse("resume log must not contain session token", resumeMasked.contains("secret-session"));
+
+        String moveLog = ClientHandler.sanitizeForLog("MOVE|ROOM1|3|9|4|10");
+        assertEquals("non-secret move command should stay readable", "MOVE|ROOM1|3|9|4|10", moveLog);
     }
 }

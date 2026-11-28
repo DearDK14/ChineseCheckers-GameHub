@@ -11,7 +11,7 @@ if not exist out mkdir out
 if not exist dist mkdir dist
 
 echo Compiling Java sources...
-javac -d out server\*.java server\authentication\*.java server\lobby\*.java server\rooms\*.java server\games\*.java server\games\chinesecheckers\*.java network\*.java model\*.java client\*.java tests\*.java
+javac -d out server\*.java server\authentication\*.java server\lobby\*.java server\rooms\*.java server\games\*.java server\games\chinesecheckers\*.java server\stats\*.java network\*.java model\*.java client\*.java tests\*.java
 if errorlevel 1 (
     echo Compilation failed!
     exit /b 1

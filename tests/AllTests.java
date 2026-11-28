@@ -16,6 +16,9 @@ public class AllTests {
         System.out.println("Running AuthManagerTest...");
         SimpleTest.run(AuthManagerTest.class);
 
+        System.out.println("Running StatsManagerTest...");
+        SimpleTest.run(StatsManagerTest.class);
+
         System.out.println("Running RoomManagerTest...");
         SimpleTest.run(RoomManagerTest.class);
 

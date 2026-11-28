@@ -160,9 +160,9 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
     private final JLabel statusBar = new JLabel(" ");
 
     // ---- Audio & UI Settings State ----
-    private boolean soundFxEnabled = true;
-    private boolean musicEnabled = false;
-    private int audioVolume = 80;
+    private boolean soundFxEnabled = SoundEngine.isSfxEnabled();
+    private boolean musicEnabled = SoundEngine.isMusicEnabled();
+    private int audioVolume = SoundEngine.getVolume();
     private boolean animationsEnabled = true;
 
     // ---- Navigation State ----
@@ -189,14 +189,30 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
     private long gameStartTimeMillis = 0;
     private Timer totalGameTimer;
     private boolean isGameActive = false;
+    private boolean isGamePaused = false;
+    private long pauseStartTimeMillis = 0;
     private String currentActivePlayerName = "";
+    private String lastComputerChatReply = "";
 
     // ---- Game HUD Components ----
-    private final JLabel hudBadgeLabel = new JLabel("[COMPUTER MODE • 🟡 MEDIUM]");
+    private final JLabel hudBadgeLabel = new JLabel("COMPUTER MODE  •  MEDIUM");
     private final JLabel gameTimeLabel = new JLabel("MATCH TIME 00:00");
 
     // ---- East Panel HUD Components ----
-    private final JLabel eastTurnBadgeLabel = new JLabel("● YOUR TURN", SwingConstants.CENTER);
+    private final JLabel eastTurnBadgeLabel = new JLabel("★ YOUR TURN", SwingConstants.CENTER) {
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(getBackground());
+            g2.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, getHeight(), getHeight());
+            g2.setColor(new Color(255, 255, 255, 110));
+            g2.setStroke(new BasicStroke(1.2f));
+            g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, getHeight(), getHeight());
+            g2.dispose();
+            super.paintComponent(g);
+        }
+    };
     private final JLabel eastTurnPlayerLabel = new JLabel("Player 1", SwingConstants.CENTER);
     private final JLabel eastTurnTimerLabel = new JLabel("30s", SwingConstants.CENTER);
     private final JLabel eastMatchTimeLabel = new JLabel("⏱ 00:00");
@@ -233,12 +249,14 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
     private final JTextField loginUserField = new JTextField(14);
     private final JPasswordField loginPassField = new JPasswordField(14);
     private final JLabel loginErrorLabel = new JLabel(" ");
+    private JButton loginPanelSubmitBtn;
 
     // ---- Register Screen Components ----
     private final JTextField regUserField = new JTextField(14);
     private final JPasswordField regPassField = new JPasswordField(14);
     private final JPasswordField regConfirmPassField = new JPasswordField(14);
     private final JLabel regErrorLabel = new JLabel(" ");
+    private JButton regPanelSubmitBtn;
 
     // ---- Auth Screen (Legacy / Shared) ----
     private final JTextField usernameField = new JTextField(14);
@@ -290,6 +308,19 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
     private String pendingGuestPassword;
     private JDialog activeIdDialog;
     private JLabel activeIdStatusLabel;
+    private Runnable activeAuthResetUi;
+
+    // ---- Player Match Stats & Leaderboard State ----
+    private static final String PREF_AI_WINS = "ai_match_wins";
+    private static final String PREF_AI_GAMES = "ai_match_games";
+    private int aiMatchWins = loadIntStat(PREF_AI_WINS);
+    private int aiMatchGames = loadIntStat(PREF_AI_GAMES);
+    private int onlineMatchWins = 0;
+    private int onlineMatchGames = 0;
+    private final List<String[]> leaderboardRows = new ArrayList<>();
+    private JPanel activeLeaderboardListPanel;
+    private JLabel activeLeaderboardMyStatsLabel;
+    private JLabel activeProfileStatsLabel;
 
     public ChineseCheckersClient() {
         super("Chinese Checkers");
@@ -367,8 +398,263 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
     public static final String AVATAR_BOY = "BOY";
     public static final String AVATAR_LADY = "LADY";
     private static final String PREF_AVATAR_TYPE = "user_avatar_type";
+    private static final String PREF_LAST_USERNAME = "last_username";
     private static String currentAvatarType = loadSavedAvatarType();
     private static final List<java.lang.ref.WeakReference<JComponent>> avatarComponents = new ArrayList<>();
+
+    private static String loadLastUsername() {
+        try {
+            Preferences prefs = Preferences.userNodeForPackage(ChineseCheckersClient.class);
+            String saved = prefs.get(PREF_LAST_USERNAME, "");
+            return saved != null ? saved.trim() : "";
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static void saveLastUsername(String username) {
+        if (username == null || username.isBlank() || username.startsWith("Guest_")) {
+            return;
+        }
+        try {
+            Preferences prefs = Preferences.userNodeForPackage(ChineseCheckersClient.class);
+            prefs.put(PREF_LAST_USERNAME, username.trim());
+            prefs.flush();
+        } catch (Exception ignored) {}
+    }
+
+    private void resetAuthButtons() {
+        if (loginPanelSubmitBtn != null) {
+            loginPanelSubmitBtn.setEnabled(true);
+            loginPanelSubmitBtn.setText("👤   LOG IN");
+        }
+        if (regPanelSubmitBtn != null) {
+            regPanelSubmitBtn.setEnabled(true);
+            regPanelSubmitBtn.setText("📝   REGISTER ACCOUNT");
+        }
+        if (activeAuthResetUi != null) {
+            activeAuthResetUi.run();
+        }
+    }
+
+    private static int loadIntStat(String key) {
+        try {
+            Preferences prefs = Preferences.userNodeForPackage(ChineseCheckersClient.class);
+            return Math.max(0, prefs.getInt(key, 0));
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private void recordAiMatchOutcome(boolean humanWon) {
+        aiMatchGames++;
+        if (humanWon) {
+            aiMatchWins++;
+        }
+        try {
+            Preferences prefs = Preferences.userNodeForPackage(ChineseCheckersClient.class);
+            prefs.putInt(PREF_AI_WINS, aiMatchWins);
+            prefs.putInt(PREF_AI_GAMES, aiMatchGames);
+            prefs.flush();
+        } catch (Exception ignored) {}
+        refreshStatsUiLabels();
+    }
+
+    private String formatMyStatsSummaryHtml() {
+        int onlinePct = onlineMatchGames > 0 ? (int) Math.round((onlineMatchWins * 100.0) / onlineMatchGames) : 0;
+        int aiPct = aiMatchGames > 0 ? (int) Math.round((aiMatchWins * 100.0) / aiMatchGames) : 0;
+        String onlineText = (myUsername != null && !myUsername.isBlank())
+                ? String.format("<b>%d</b> Wins / %d Games (%d%%)", onlineMatchWins, onlineMatchGames, onlinePct)
+                : "Sign in with a Player ID to track Online Ranks";
+        String aiText = String.format("<b>%d</b> Wins / %d Games (%d%%)", aiMatchWins, aiMatchGames, aiPct);
+        return "<html><div style='text-align:center;'>"
+                + "<span style='color:#0284C7;'>Online:</span>&nbsp;&nbsp;" + onlineText + "<br>"
+                + "<span style='color:#059669;'>VS Computer:</span>&nbsp;&nbsp;" + aiText
+                + "</div></html>";
+    }
+
+    private void refreshStatsUiLabels() {
+        String html = formatMyStatsSummaryHtml();
+        if (activeProfileStatsLabel != null) {
+            activeProfileStatsLabel.setText(html);
+        }
+        if (activeLeaderboardMyStatsLabel != null) {
+            activeLeaderboardMyStatsLabel.setText(html);
+        }
+    }
+
+    private void refreshLeaderboardDialogUi() {
+        refreshStatsUiLabels();
+        if (activeLeaderboardListPanel == null) {
+            return;
+        }
+        activeLeaderboardListPanel.removeAll();
+        if (leaderboardRows.isEmpty()) {
+            JPanel emptyBox = new JPanel(new GridBagLayout());
+            emptyBox.setOpaque(false);
+            JLabel emptyLbl = new JLabel(
+                    (client != null && client.isConnected())
+                            ? "No ranked online matches recorded yet. Finish an online game to appear here!"
+                            : "Connect online (or sign in) to fetch the global Leaderboard.");
+            emptyLbl.setFont(new Font("SansSerif", Font.PLAIN, 12));
+            emptyLbl.setForeground(MUTED);
+            emptyBox.add(emptyLbl);
+            activeLeaderboardListPanel.add(emptyBox);
+        } else {
+            for (int i = 0; i < leaderboardRows.size(); i++) {
+                String[] rowData = leaderboardRows.get(i);
+                String uname = rowData[0];
+                int wins = Integer.parseInt(rowData[1]);
+                int games = Integer.parseInt(rowData[2]);
+                int pct = games > 0 ? (int) Math.round((wins * 100.0) / games) : 0;
+                boolean isMe = uname.equals(myUsername);
+                final int rank = i + 1;
+
+                JPanel rowCard = new JPanel(new BorderLayout(10, 0)) {
+                    @Override
+                    protected void paintComponent(Graphics g) {
+                        super.paintComponent(g);
+                        Graphics2D g2 = (Graphics2D) g.create();
+                        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                        g2.setColor(isMe ? new Color(0xE0, 0xF2, 0xFE) : Color.WHITE);
+                        g2.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 14, 14);
+                        g2.setColor(isMe ? CANDY_PURPLE : new Color(0xBA, 0xE6, 0xFD));
+                        g2.setStroke(new BasicStroke(isMe ? 1.8f : 1.1f));
+                        g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 14, 14);
+                        g2.dispose();
+                    }
+                };
+                rowCard.setOpaque(false);
+                rowCard.setBorder(BorderFactory.createEmptyBorder(8, 12, 8, 12));
+                rowCard.setMaximumSize(new Dimension(430, 44));
+                rowCard.setPreferredSize(new Dimension(420, 44));
+
+                String rankBadgeText = rank == 1 ? "#1 🏆" : ("#" + rank);
+                JLabel rankLbl = new JLabel(rankBadgeText);
+                rankLbl.setFont(new Font("SansSerif", Font.BOLD, 13));
+                rankLbl.setForeground(rank == 1 ? CANDY_ORANGE : (rank <= 3 ? CANDY_PURPLE : MUTED));
+                rankLbl.setPreferredSize(new Dimension(54, 24));
+                rowCard.add(rankLbl, BorderLayout.WEST);
+
+                JLabel nameLbl = new JLabel("@" + uname + (isMe ? " (You)" : ""));
+                nameLbl.setFont(new Font("SansSerif", Font.BOLD, 13));
+                nameLbl.setForeground(isMe ? CANDY_PURPLE : TEXT);
+                rowCard.add(nameLbl, BorderLayout.CENTER);
+
+                JLabel statsLbl = new JLabel(String.format("%d W / %d G (%d%%)", wins, games, pct));
+                statsLbl.setFont(new Font("SansSerif", Font.BOLD, 12));
+                statsLbl.setForeground(CANDY_GREEN);
+                rowCard.add(statsLbl, BorderLayout.EAST);
+
+                activeLeaderboardListPanel.add(rowCard);
+                activeLeaderboardListPanel.add(Box.createVerticalStrut(6));
+            }
+        }
+        activeLeaderboardListPanel.revalidate();
+        activeLeaderboardListPanel.repaint();
+    }
+
+    private void showLeaderboardDialog() {
+        JDialog dialog = new JDialog(this, "Leaderboard & Match Stats", true);
+        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        dialog.setLayout(new BorderLayout());
+
+        CandyWorldBackgroundPanel root = new CandyWorldBackgroundPanel(new GridBagLayout());
+        root.setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
+
+        ChineseCheckersCardPanel card = new ChineseCheckersCardPanel();
+        card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
+        card.setPreferredSize(new Dimension(500, 540));
+        card.setMaximumSize(new Dimension(520, 560));
+        card.setBorder(BorderFactory.createEmptyBorder(20, 26, 18, 26));
+
+        JLabel titleLbl = new JLabel("🏆   PLAYERS LEADERBOARD");
+        titleLbl.setFont(new Font("SansSerif", Font.BOLD, 21));
+        titleLbl.setForeground(CANDY_PURPLE);
+        titleLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
+        card.add(titleLbl);
+
+        card.add(Box.createVerticalStrut(10));
+
+        JPanel summaryBox = new JPanel(new BorderLayout());
+        summaryBox.setBackground(new Color(0xEE, 0xF9, 0xFE));
+        summaryBox.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(0x7D, 0xD3, 0xFC), 1, true),
+                BorderFactory.createEmptyBorder(8, 12, 8, 12)
+        ));
+        summaryBox.setMaximumSize(new Dimension(440, 56));
+        summaryBox.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JLabel myStatsLbl = new JLabel(formatMyStatsSummaryHtml(), SwingConstants.CENTER);
+        myStatsLbl.setFont(new Font("SansSerif", Font.PLAIN, 12));
+        myStatsLbl.setForeground(TEXT);
+        activeLeaderboardMyStatsLabel = myStatsLbl;
+        summaryBox.add(myStatsLbl, BorderLayout.CENTER);
+        card.add(summaryBox);
+
+        card.add(Box.createVerticalStrut(12));
+
+        JPanel listPanel = new JPanel();
+        listPanel.setLayout(new BoxLayout(listPanel, BoxLayout.Y_AXIS));
+        listPanel.setOpaque(false);
+        activeLeaderboardListPanel = listPanel;
+
+        JScrollPane scroll = new JScrollPane(listPanel);
+        scroll.setOpaque(false);
+        scroll.getViewport().setOpaque(false);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.setPreferredSize(new Dimension(440, 310));
+        scroll.setMaximumSize(new Dimension(440, 320));
+        scroll.setAlignmentX(Component.CENTER_ALIGNMENT);
+        card.add(scroll);
+
+        card.add(Box.createVerticalStrut(12));
+
+        JPanel btnRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 0));
+        btnRow.setOpaque(false);
+
+        JButton refreshBtn = createGameButton("🔄   REFRESH", CANDY_PURPLE, PURPLE_HOVER, 160, 40);
+        refreshBtn.addActionListener(e -> {
+            if (client != null && client.isConnected()) {
+                client.send("LEADERBOARD");
+                if (myUsername != null && !myUsername.isBlank()) {
+                    client.send("GET_STATS");
+                }
+            } else {
+                refreshLeaderboardDialogUi();
+            }
+        });
+
+        JButton closeBtn = createGameButton("✕   CLOSE", CANDY_CYAN, CYAN_HOVER, 150, 40);
+        closeBtn.addActionListener(e -> dialog.dispose());
+
+        btnRow.add(refreshBtn);
+        btnRow.add(closeBtn);
+        card.add(btnRow);
+
+        dialog.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosed(WindowEvent e) {
+                activeLeaderboardListPanel = null;
+                activeLeaderboardMyStatsLabel = null;
+            }
+        });
+
+        refreshLeaderboardDialogUi();
+        if (client != null && client.isConnected()) {
+            client.send("LEADERBOARD");
+            if (myUsername != null && !myUsername.isBlank()) {
+                client.send("GET_STATS");
+            }
+        }
+
+        root.add(card);
+        dialog.setContentPane(root);
+        dialog.pack();
+        dialog.setResizable(false);
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+    }
 
     private static String loadSavedAvatarType() {
         try {
@@ -409,219 +695,15 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
     }
 
     public static void drawBoyAvatar(Graphics2D g2, int x, int y, int size) {
-        Graphics2D g = (Graphics2D) g2.create();
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-        g.translate(x, y);
-
-        double s = size / 100.0;
-        Shape clip = new Ellipse2D.Double(2 * s, 2 * s, size - 4 * s, size - 4 * s);
-        g.setClip(clip);
-
-        // 1. Background gradient (Ocean Azure)
-        GradientPaint bg = new GradientPaint(0, 0, new Color(0x38, 0xBD, 0xF8), 0, (float) size, new Color(0x02, 0x6A, 0xA7));
-        g.setPaint(bg);
-        g.fillRect(0, 0, size, size);
-
-        // 2. Body / Jacket
-        g.setColor(new Color(0x0F, 0x2A, 0x4A));
-        g.fillRoundRect((int)(16 * s), (int)(72 * s), (int)(68 * s), (int)(40 * s), (int)(24 * s), (int)(24 * s));
-        // Shirt inner
-        g.setColor(new Color(0xEE, 0xF9, 0xFE));
-        Polygon shirt = new Polygon();
-        shirt.addPoint((int)(40 * s), (int)(72 * s));
-        shirt.addPoint((int)(50 * s), (int)(88 * s));
-        shirt.addPoint((int)(60 * s), (int)(72 * s));
-        g.fillPolygon(shirt);
-
-        // 3. Neck
-        g.setColor(new Color(0xF3, 0xB6, 0x8C));
-        g.fillRect((int)(44 * s), (int)(60 * s), (int)(12 * s), (int)(16 * s));
-
-        // 4. Ears
-        g.setColor(new Color(0xFA, 0xC6, 0x9F));
-        g.fillOval((int)(26 * s), (int)(43 * s), Math.max(3, (int)(10 * s)), Math.max(4, (int)(14 * s)));
-        g.fillOval((int)(64 * s), (int)(43 * s), Math.max(3, (int)(10 * s)), Math.max(4, (int)(14 * s)));
-
-        // 5. Head / Face
-        g.setColor(new Color(0xFA, 0xCE, 0xA8));
-        g.fillRoundRect((int)(31 * s), (int)(30 * s), (int)(38 * s), (int)(40 * s), (int)(22 * s), (int)(26 * s));
-
-        // Cheeks blush
-        g.setColor(new Color(0xF4, 0x72, 0xB6, 60));
-        g.fillOval((int)(33 * s), (int)(52 * s), Math.max(2, (int)(9 * s)), Math.max(2, (int)(6 * s)));
-        g.fillOval((int)(58 * s), (int)(52 * s), Math.max(2, (int)(9 * s)), Math.max(2, (int)(6 * s)));
-
-        // 6. Eyes
-        g.setColor(new Color(0x1E, 0x29, 0x3B));
-        g.fillOval((int)(39 * s), (int)(46 * s), Math.max(2, (int)(5 * s)), Math.max(2, (int)(6 * s)));
-        g.fillOval((int)(56 * s), (int)(46 * s), Math.max(2, (int)(5 * s)), Math.max(2, (int)(6 * s)));
-        if (size >= 32) {
-            g.setColor(Color.WHITE);
-            g.fillOval((int)(40 * s), (int)(47 * s), Math.max(1, (int)(2 * s)), Math.max(1, (int)(2 * s)));
-            g.fillOval((int)(57 * s), (int)(47 * s), Math.max(1, (int)(2 * s)), Math.max(1, (int)(2 * s)));
-        }
-
-        // Eyebrows
-        g.setColor(new Color(0x33, 0x22, 0x18));
-        g.setStroke(new BasicStroke(Math.max(1.0f, (float)(2.2 * s)), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        g.drawLine((int)(38 * s), (int)(42 * s), (int)(45 * s), (int)(42 * s));
-        g.drawLine((int)(55 * s), (int)(42 * s), (int)(62 * s), (int)(42 * s));
-
-        // Smile
-        g.setColor(new Color(0xB9, 0x1C, 0x1C));
-        g.setStroke(new BasicStroke(Math.max(1.0f, (float)(2.2 * s)), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        g.drawArc((int)(44 * s), (int)(54 * s), (int)(12 * s), (int)(8 * s), 200, 140);
-
-        // 7. Hair
-        g.setColor(new Color(0x3B, 0x22, 0x13));
-        Path2D.Double hair = new Path2D.Double();
-        hair.moveTo(27 * s, 42 * s);
-        hair.curveTo(26 * s, 22 * s, 46 * s, 16 * s, 68 * s, 20 * s);
-        hair.curveTo(75 * s, 24 * s, 74 * s, 38 * s, 72 * s, 42 * s);
-        hair.curveTo(68 * s, 32 * s, 64 * s, 30 * s, 54 * s, 30 * s);
-        hair.curveTo(42 * s, 30 * s, 36 * s, 35 * s, 27 * s, 42 * s);
-        hair.closePath();
-        g.fill(hair);
-
-        Path2D.Double tuft = new Path2D.Double();
-        tuft.moveTo(32 * s, 32 * s);
-        tuft.curveTo(40 * s, 28 * s, 48 * s, 32 * s, 50 * s, 37 * s);
-        tuft.curveTo(44 * s, 35 * s, 38 * s, 37 * s, 32 * s, 32 * s);
-        tuft.closePath();
-        g.fill(tuft);
-
-        g.setClip(null);
-
-        // Outer rim border
-        g.setColor(new Color(0x02, 0x84, 0xC7));
-        g.setStroke(new BasicStroke(Math.max(1.2f, (float)(2.4 * s))));
-        g.drawOval(1, 1, size - 2, size - 2);
-
-        // Specular sheen
-        g.setColor(new Color(255, 255, 255, 140));
-        g.setStroke(new BasicStroke(Math.max(1.0f, (float)(1.5 * s))));
-        g.drawArc((int)(3 * s), (int)(3 * s), (int)(size - 6 * s), (int)(size - 6 * s), 60, 65);
-
-        g.dispose();
+        AvatarRenderer.drawBoyAvatar(g2, x, y, size);
     }
 
     public static void drawLadyAvatar(Graphics2D g2, int x, int y, int size) {
-        Graphics2D g = (Graphics2D) g2.create();
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-        g.translate(x, y);
-
-        double s = size / 100.0;
-        Shape clip = new Ellipse2D.Double(2 * s, 2 * s, size - 4 * s, size - 4 * s);
-        g.setClip(clip);
-
-        // 1. Background gradient (Tropical Coral / Rose Violet)
-        GradientPaint bg = new GradientPaint(0, 0, new Color(0xF4, 0x72, 0xB6), 0, (float) size, new Color(0x93, 0x33, 0xEA));
-        g.setPaint(bg);
-        g.fillRect(0, 0, size, size);
-
-        // 2. Flowing Back Hair
-        g.setColor(new Color(0x4A, 0x20, 0x14));
-        g.fillRoundRect((int)(20 * s), (int)(34 * s), (int)(60 * s), (int)(62 * s), (int)(32 * s), (int)(32 * s));
-
-        // 3. Body / Top
-        g.setColor(new Color(0xEC, 0x48, 0x99));
-        g.fillRoundRect((int)(18 * s), (int)(74 * s), (int)(64 * s), (int)(36 * s), (int)(22 * s), (int)(22 * s));
-        g.setColor(new Color(0xFA, 0xCE, 0xA8));
-        g.fillOval((int)(38 * s), (int)(70 * s), (int)(24 * s), (int)(16 * s));
-
-        // 4. Neck
-        g.setColor(new Color(0xF3, 0xB6, 0x8C));
-        g.fillRect((int)(44 * s), (int)(60 * s), (int)(12 * s), (int)(15 * s));
-
-        // Pearl Necklace
-        if (size >= 32) {
-            g.setColor(Color.WHITE);
-            for (int i = 0; i < 5; i++) {
-                g.fillOval((int)((41 + i * 4.5) * s), (int)(73 * s), Math.max(2, (int)(3.5 * s)), Math.max(2, (int)(3.5 * s)));
-            }
-        }
-
-        // 5. Ears + Pearl Earrings
-        g.setColor(new Color(0xFA, 0xC6, 0x9F));
-        g.fillOval((int)(26 * s), (int)(44 * s), Math.max(3, (int)(9 * s)), Math.max(4, (int)(13 * s)));
-        g.fillOval((int)(65 * s), (int)(44 * s), Math.max(3, (int)(9 * s)), Math.max(4, (int)(13 * s)));
-        g.setColor(new Color(255, 255, 255, 230));
-        g.fillOval((int)(27 * s), (int)(54 * s), Math.max(2, (int)(4 * s)), Math.max(2, (int)(4 * s)));
-        g.fillOval((int)(69 * s), (int)(54 * s), Math.max(2, (int)(4 * s)), Math.max(2, (int)(4 * s)));
-
-        // 6. Head / Face
-        g.setColor(new Color(0xFA, 0xCE, 0xA8));
-        g.fillRoundRect((int)(32 * s), (int)(31 * s), (int)(36 * s), (int)(38 * s), (int)(20 * s), (int)(24 * s));
-
-        // Rosy Cheeks blush
-        g.setColor(new Color(0xFB, 0x71, 0x85, 80));
-        g.fillOval((int)(34 * s), (int)(52 * s), Math.max(2, (int)(9 * s)), Math.max(2, (int)(6 * s)));
-        g.fillOval((int)(57 * s), (int)(52 * s), Math.max(2, (int)(9 * s)), Math.max(2, (int)(6 * s)));
-
-        // 7. Eyes with soft eyelashes
-        g.setColor(new Color(0x1E, 0x29, 0x3B));
-        g.fillOval((int)(39 * s), (int)(46 * s), Math.max(2, (int)(5 * s)), Math.max(2, (int)(6 * s)));
-        g.fillOval((int)(56 * s), (int)(46 * s), Math.max(2, (int)(5 * s)), Math.max(2, (int)(6 * s)));
-        if (size >= 32) {
-            g.setStroke(new BasicStroke(Math.max(1.0f, (float)(1.5 * s)), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            g.drawLine((int)(38 * s), (int)(45 * s), (int)(35 * s), (int)(44 * s));
-            g.drawLine((int)(61 * s), (int)(45 * s), (int)(64 * s), (int)(44 * s));
-            g.setColor(Color.WHITE);
-            g.fillOval((int)(40 * s), (int)(47 * s), Math.max(1, (int)(2 * s)), Math.max(1, (int)(2 * s)));
-            g.fillOval((int)(57 * s), (int)(47 * s), Math.max(1, (int)(2 * s)), Math.max(1, (int)(2 * s)));
-        }
-
-        // Eyebrows
-        g.setColor(new Color(0x4A, 0x20, 0x14));
-        g.setStroke(new BasicStroke(Math.max(1.0f, (float)(1.8 * s)), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        g.drawArc((int)(38 * s), (int)(40 * s), (int)(8 * s), (int)(5 * s), 20, 140);
-        g.drawArc((int)(54 * s), (int)(40 * s), (int)(8 * s), (int)(5 * s), 20, 140);
-
-        // Smile
-        g.setColor(new Color(0xE1, 0x1D, 0x48));
-        g.setStroke(new BasicStroke(Math.max(1.0f, (float)(2.2 * s)), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        g.drawArc((int)(44 * s), (int)(54 * s), (int)(12 * s), (int)(8 * s), 200, 140);
-
-        // 8. Hair
-        g.setColor(new Color(0x5A, 0x27, 0x17));
-        Path2D.Double bangs = new Path2D.Double();
-        bangs.moveTo(27 * s, 44 * s);
-        bangs.curveTo(26 * s, 21 * s, 48 * s, 17 * s, 72 * s, 22 * s);
-        bangs.curveTo(76 * s, 25 * s, 74 * s, 44 * s, 72 * s, 48 * s);
-        bangs.curveTo(68 * s, 36 * s, 60 * s, 33 * s, 48 * s, 33 * s);
-        bangs.curveTo(36 * s, 33 * s, 30 * s, 38 * s, 27 * s, 44 * s);
-        bangs.closePath();
-        g.fill(bangs);
-
-        // Flower accessory
-        g.setColor(new Color(0xFE, 0xF0, 0x8A));
-        g.fillOval((int)(66 * s), (int)(28 * s), Math.max(3, (int)(8 * s)), Math.max(3, (int)(8 * s)));
-        g.setColor(new Color(0xF4, 0x3F, 0x5E));
-        g.fillOval((int)(68 * s), (int)(30 * s), Math.max(2, (int)(4 * s)), Math.max(2, (int)(4 * s)));
-
-        g.setClip(null);
-
-        // Outer rim border
-        g.setColor(new Color(0xEC, 0x48, 0x99));
-        g.setStroke(new BasicStroke(Math.max(1.2f, (float)(2.4 * s))));
-        g.drawOval(1, 1, size - 2, size - 2);
-
-        // Specular sheen
-        g.setColor(new Color(255, 255, 255, 140));
-        g.setStroke(new BasicStroke(Math.max(1.0f, (float)(1.5 * s))));
-        g.drawArc((int)(3 * s), (int)(3 * s), (int)(size - 6 * s), (int)(size - 6 * s), 60, 65);
-
-        g.dispose();
+        AvatarRenderer.drawLadyAvatar(g2, x, y, size);
     }
 
     public static void drawAvatar(Graphics2D g2, int x, int y, int size, String avatarType) {
-        if (AVATAR_LADY.equalsIgnoreCase(avatarType)) {
-            drawLadyAvatar(g2, x, y, size);
-        } else {
-            drawBoyAvatar(g2, x, y, size);
-        }
+        AvatarRenderer.drawAvatar(g2, x, y, size, avatarType);
     }
 
     public static class AvatarHeaderButton extends JButton {
@@ -1886,6 +1968,9 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             if (comp == null || !comp.isShowing()) return;
             Window win = SwingUtilities.getWindowAncestor(comp);
             if (win == null) return;
+            if (win instanceof ChineseCheckersClient && ((ChineseCheckersClient) win).isGameActive) {
+                return;
+            }
 
             if (win instanceof RootPaneContainer) {
                 RootPaneContainer rpc = (RootPaneContainer) win;
@@ -2368,13 +2453,11 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
     }
 
     /**
-     * Enhanced Player Card Panel with Candy World aesthetic:
-     * - Circular 3D ball avatar matching piece color
-     * - Player Name & ID with clean formatting (no duplicate badges)
-     * - Player Color
+     * Enhanced Player Card Panel with Natural Water aesthetic:
+     * - Chosen Boy/Lady Avatar DP with team color ring (or 3D marble for AI)
+     * - Player Name & Color with live X/10 target-corner progress bar
      * - Current Status (YOUR TURN, WAITING, ACTIVE TURN)
      * - Live countdown timer (visible ONLY when active!)
-     * - Warm porcelain gradient with rounded corners & drop shadow
      */
     private static class PlayerCardPanel extends JPanel {
         final String playerName;
@@ -2383,31 +2466,94 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         final String colorName;
         final String initials;
         final boolean isLocalHuman;
+        final int startCorner;
+        final String avatarType;
 
         final JLabel nameLabel = new JLabel();
         final JLabel idLabel = new JLabel();
         final JLabel statusLabel = new JLabel();
         final JLabel timerLabel = new JLabel();
-        final PlayerAvatarBall avatarBall;
         private boolean isActive = false;
+        private int goalCount = 0;
 
-        public PlayerCardPanel(String playerName, String playerId, Color playerColor, String colorName, String initials, boolean isLocalHuman) {
+        public PlayerCardPanel(String playerName, String playerId, Color playerColor, String colorName,
+                               String initials, boolean isLocalHuman, int startCorner, String avatarType) {
             this.playerName = playerName;
             this.playerId = playerId;
             this.playerColor = playerColor;
             this.colorName = colorName;
             this.initials = initials;
             this.isLocalHuman = isLocalHuman;
+            this.startCorner = startCorner;
+            this.avatarType = avatarType;
 
             setOpaque(false);
             setLayout(new BorderLayout(8, 0));
-            setPreferredSize(new Dimension(198, 68));
-            setMaximumSize(new Dimension(205, 68));
-            setMinimumSize(new Dimension(180, 62));
-            setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+            setPreferredSize(new Dimension(202, 76));
+            setMaximumSize(new Dimension(206, 76));
+            setMinimumSize(new Dimension(184, 70));
+            setBorder(BorderFactory.createEmptyBorder(7, 8, 9, 9));
 
-            avatarBall = new PlayerAvatarBall(playerColor, initials);
-            add(avatarBall, BorderLayout.WEST);
+            JPanel avatarPanel = new JPanel() {
+                @Override
+                protected void paintComponent(Graphics g) {
+                    super.paintComponent(g);
+                    Graphics2D g2 = (Graphics2D) g.create();
+                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    int sz = 36;
+                    int x = (getWidth() - sz) / 2;
+                    int y = (getHeight() - sz) / 2;
+
+                    if (avatarType != null) {
+                        String effectiveAvatar = isLocalHuman ? currentAvatarType : avatarType;
+                        // Draw chosen Boy/Lady DP inside team-colored ring
+                        drawAvatar(g2, x + 2, y + 2, sz - 4, effectiveAvatar);
+                        g2.setColor(playerColor);
+                        g2.setStroke(new BasicStroke(2.6f));
+                        g2.drawOval(x + 1, y + 1, sz - 2, sz - 2);
+
+                        // Glossy team color pip at bottom-right
+                        int pip = 11;
+                        int px = x + sz - pip;
+                        int py = y + sz - pip;
+                        g2.setColor(Color.WHITE);
+                        g2.fillOval(px - 1, py - 1, pip + 2, pip + 2);
+                        g2.setColor(playerColor);
+                        g2.fillOval(px, py, pip, pip);
+                        g2.setColor(new Color(255, 255, 255, 190));
+                        g2.fillOval(px + 2, py + 2, 4, 3);
+                    } else {
+                        // 3D marble sphere for Computer/CPU
+                        int cx = getWidth() / 2;
+                        int cy = getHeight() / 2;
+                        int r = 15;
+                        g2.setColor(new Color(0, 0, 0, 42));
+                        g2.fillOval(cx - r + 1, cy - r + 2, r * 2, r * 2);
+                        RadialGradientPaint sphereGrad = new RadialGradientPaint(
+                                new Point2D.Double(cx - r * 0.35, cy - r * 0.38),
+                                (float) (r * 1.45),
+                                new float[]{0f, 0.40f, 1f},
+                                new Color[]{tint(playerColor, 0.65f), playerColor, shade(playerColor, 0.40f)}
+                        );
+                        g2.setPaint(sphereGrad);
+                        g2.fillOval(cx - r, cy - r, r * 2, r * 2);
+                        g2.setColor(new Color(255, 255, 255, 185));
+                        g2.fillOval(cx - r / 2, cy - r * 2 / 3, r * 2 / 3, r / 3);
+                        g2.setColor(Color.WHITE);
+                        g2.setFont(new Font("SansSerif", Font.BOLD, 9));
+                        FontMetrics fm = g2.getFontMetrics();
+                        String lbl = initials != null ? initials : "CPU";
+                        g2.drawString(lbl, cx - fm.stringWidth(lbl) / 2, cy + fm.getAscent() / 2 - 1);
+                    }
+                    g2.dispose();
+                }
+            };
+            avatarPanel.setPreferredSize(new Dimension(38, 38));
+            avatarPanel.setOpaque(false);
+            if (avatarType != null) {
+                registerAvatarComponent(avatarPanel);
+            }
+            add(avatarPanel, BorderLayout.WEST);
 
             JPanel info = new JPanel();
             info.setOpaque(false);
@@ -2424,13 +2570,16 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             nameLabel.setText(displayName);
             nameLabel.setFont(new Font("SansSerif", Font.BOLD, 12));
             nameLabel.setForeground(TEXT);
+            nameLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-            idLabel.setText(playerId + " • " + colorName);
-            idLabel.setFont(new Font("SansSerif", Font.PLAIN, 10));
+            idLabel.setText(colorName + "  •  0/10 Goal");
+            idLabel.setFont(new Font("SansSerif", Font.BOLD, 10));
             idLabel.setForeground(MUTED);
+            idLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
             JPanel bottomRow = new JPanel(new BorderLayout());
             bottomRow.setOpaque(false);
+            bottomRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 
             statusLabel.setText("WAITING");
             statusLabel.setFont(new Font("SansSerif", Font.BOLD, 10));
@@ -2446,10 +2595,17 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             info.add(nameLabel);
             info.add(Box.createVerticalStrut(2));
             info.add(idLabel);
-            info.add(Box.createVerticalStrut(2));
+            info.add(Box.createVerticalStrut(3));
             info.add(bottomRow);
 
             add(info, BorderLayout.CENTER);
+        }
+
+        public void setGoalCount(int count) {
+            this.goalCount = Math.max(0, Math.min(10, count));
+            idLabel.setText(colorName + "  •  " + this.goalCount + "/10 Goal");
+            idLabel.setForeground(this.goalCount == 10 ? CANDY_GREEN : MUTED);
+            repaint();
         }
 
         @Override
@@ -2458,34 +2614,44 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             int w = getWidth();
             int h = getHeight();
-            int arc = 16;
+            int arc = 15;
 
-            // 1. Drop shadow
-            g2.setColor(new Color(45, 35, 64, isActive ? 26 : 12));
+            // 1. Soft oceanic drop shadow
+            g2.setColor(new Color(0x0A, 0x25, 0x40, isActive ? 30 : 14));
             g2.fillRoundRect(2, 3, w - 4, h - 4, arc, arc);
 
-            // 2. Porcelain gradient background
-            if (isActive) {
-                GradientPaint gp = new GradientPaint(0, 0, new Color(0xFFFFFF), 0, h, new Color(0xFFF9EC));
-                g2.setPaint(gp);
-            } else {
-                GradientPaint gp = new GradientPaint(0, 0, new Color(0xFFFFFF), 0, h, new Color(0xFAF8F6));
-                g2.setPaint(gp);
-            }
+            // 2. Natural Water card gradient
+            GradientPaint gp = isActive
+                    ? new GradientPaint(0, 0, new Color(0xFF, 0xFD, 0xF0), 0, h, new Color(0xDC, 0xF2, 0xFE))
+                    : new GradientPaint(0, 0, new Color(0xFF, 0xFF, 0xFF), 0, h, new Color(0xE8, 0xF6, 0xFE));
+            g2.setPaint(gp);
             g2.fillRoundRect(0, 0, w - 2, h - 2, arc, arc);
 
-            // 3. Border: Candy Purple when active with subtle inner glow
+            // 3. Progress bar track & fill along card bottom
+            int barX = 12;
+            int barW = w - 26;
+            int barY = h - 7;
+            int barH = 3;
+            g2.setColor(new Color(0xBA, 0xE6, 0xFD, 150));
+            g2.fillRoundRect(barX, barY, barW, barH, barH, barH);
+            if (goalCount > 0) {
+                int fillW = Math.max(6, (int) Math.round(barW * (goalCount / 10.0)));
+                g2.setColor(playerColor);
+                g2.fillRoundRect(barX, barY, fillW, barH, barH, barH);
+            }
+
+            // 4. Border: Ocean Azure glow when active
             if (isActive) {
-                g2.setStroke(new BasicStroke(2.0f));
+                g2.setStroke(new BasicStroke(2.2f));
                 g2.setColor(CANDY_PURPLE);
                 g2.drawRoundRect(1, 1, w - 4, h - 4, arc, arc);
 
                 g2.setStroke(new BasicStroke(1.0f));
-                g2.setColor(new Color(142, 68, 232, 50));
+                g2.setColor(new Color(0x06, 0xB6, 0xD4, 70));
                 g2.drawRoundRect(3, 3, w - 8, h - 8, arc - 4, arc - 4);
             } else {
-                g2.setStroke(new BasicStroke(1.0f));
-                g2.setColor(new Color(0xEADCE7));
+                g2.setStroke(new BasicStroke(1.1f));
+                g2.setColor(new Color(0x93, 0xC5, 0xFD, 150));
                 g2.drawRoundRect(1, 1, w - 4, h - 4, arc, arc);
             }
 
@@ -2501,7 +2667,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                     statusLabel.setText(customStatus);
                     statusLabel.setForeground(CANDY_PINK);
                 } else {
-                    statusLabel.setText(isLocalHuman ? "● YOUR TURN" : "● ACTIVE TURN");
+                    statusLabel.setText(isLocalHuman ? "★ YOUR TURN" : "● ACTIVE");
                     statusLabel.setForeground(isLocalHuman ? CANDY_GREEN : CANDY_PURPLE);
                 }
 
@@ -2610,6 +2776,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         }
 
         playerListContainer.removeAll();
+        int humanIdx = 0;
 
         for (int slot = 0; slot < 6; slot++) {
             JPanel slotPanel = playerSlots[slot];
@@ -2620,18 +2787,21 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                 String pName = players.get(pIdx);
                 Color col = BoardPanel.PALETTE[pIdx % BoardPanel.PALETTE.length];
                 String cName = COLOR_NAMES[pIdx % COLOR_NAMES.length];
-                String pId = (isAiMode && ("Computer".equals(pName) || "AI".equals(pName))) ? "CPU-01" : String.format("P%03d", pIdx + 1);
+                boolean isBot = isComputerPlayer(pName);
+                String pId = isBot ? "CPU-01" : String.format("P%03d", pIdx + 1);
                 String initials = getPlayerInitials(pName);
                 boolean isLocal = pName.equals(localHuman);
+                String avatarForCard = isBot ? null : (isLocal ? currentAvatarType : ((humanIdx++ % 2 == 0) ? AVATAR_LADY : AVATAR_BOY));
 
-                PlayerCardPanel card = new PlayerCardPanel(pName, pId, col, cName, initials, isLocal);
+                PlayerCardPanel card = new PlayerCardPanel(pName, pId, col, cName, initials, isLocal, slot, avatarForCard);
                 boolean isActive = pName.equals(activePlayer);
                 String customStatus = null;
-                if (isAiMode && ("Computer".equals(pName) || "AI".equals(pName)) && isAiThinking) {
+                if (isAiMode && isBot && isAiThinking) {
                     customStatus = "Thinking...";
                 }
                 card.setActive(isActive, turnSecondsRemaining, customStatus);
                 slotPanel.add(card);
+                slotPanel.setMaximumSize(new Dimension(210, 78));
                 slotPanel.setVisible(true);
 
                 playerListContainer.add(slotPanel);
@@ -2644,8 +2814,29 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             slotPanel.repaint();
         }
 
+        playerListContainer.add(Box.createVerticalGlue());
+        updatePlayerProgressCounts(boardPanel.getState());
         playerListContainer.revalidate();
         playerListContainer.repaint();
+    }
+
+    private void updatePlayerProgressCounts(BoardState bs) {
+        if (bs == null) return;
+        for (int slot = 0; slot < 6; slot++) {
+            JPanel slotPanel = playerSlots[slot];
+            if (slotPanel != null && slotPanel.getComponentCount() > 0 && slotPanel.getComponent(0) instanceof PlayerCardPanel) {
+                PlayerCardPanel card = (PlayerCardPanel) slotPanel.getComponent(0);
+                int targetCorner = (card.startCorner + 3) % 6;
+                int[][] targetCells = Board.getCornerPositions(targetCorner);
+                int count = 0;
+                for (int[] pos : targetCells) {
+                    if (card.playerName.equals(bs.getOccupant(pos[0], pos[1]))) {
+                        count++;
+                    }
+                }
+                card.setGoalCount(count);
+            }
+        }
     }
 
     private void updatePlayerCardHighlight(String activePlayer) {
@@ -3658,7 +3849,8 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         boardPanel.setMyUsername(player);
         boardPanel.updateState(BoardState.parse(aiGame.getBoard().getBoardState().toString()), firstPlayer);
 
-        hudBadgeLabel.setText("[" + (totalPlayers - 1) + " COMPUTERS • " + getDifficultyBadgeText(difficulty) + "]");
+        String botLabel = (totalPlayers - 1) == 1 ? "1 COMPUTER" : ((totalPlayers - 1) + " COMPUTERS");
+        hudBadgeLabel.setText(botLabel + "  •  " + getDifficultyBadgeText(difficulty));
 
         totalMovesInGame = 0;
         updateEastTimerDisplay();
@@ -3681,11 +3873,11 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
     private String getDifficultyBadgeText(String difficulty) {
         switch (difficulty) {
             case "EASY":
-                return "🟢 EASY";
+                return "● EASY";
             case "HARD":
-                return "🔴 HARD";
+                return "● HARD";
             default:
-                return "🟡 MEDIUM";
+                return "● MEDIUM";
         }
     }
 
@@ -3694,9 +3886,10 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             totalGameTimer.stop();
         }
         totalGameTimer = new Timer(1000, e -> {
-            if (isGameActive && gameStartTimeMillis > 0) {
+            if (isGameActive && !isGamePaused && gameStartTimeMillis > 0) {
                 long elapsedSec = (System.currentTimeMillis() - gameStartTimeMillis) / 1000;
                 gameTimeLabel.setText(String.format("MATCH TIME %02d:%02d", elapsedSec / 60, elapsedSec % 60));
+                eastMatchTimeLabel.setText(String.format("⏱ %02d:%02d", elapsedSec / 60, elapsedSec % 60));
             }
         });
         totalGameTimer.setInitialDelay(1000);
@@ -3713,9 +3906,19 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         currentActivePlayerName = activePlayer;
         turnSecondsRemaining = TURN_TIME_LIMIT_SECONDS;
         updateTimerDisplay();
+        if (!isGamePaused) {
+            resumeTurnTimerWithoutReset();
+        }
+    }
 
+    private void resumeTurnTimerWithoutReset() {
+        stopTurnTimer();
+        if (!isGameActive || isGamePaused) {
+            return;
+        }
+        updateTimerDisplay();
         turnCountdownTimer = new Timer(1000, e -> {
-            if (!isGameActive) {
+            if (!isGameActive || isGamePaused) {
                 stopTurnTimer();
                 return;
             }
@@ -3740,6 +3943,9 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
     }
 
     private void updateTimerDisplay() {
+        if (isGamePaused) {
+            return;
+        }
         // Live update active player's card timer
         updatePlayerCardHighlight(currentActivePlayerName);
 
@@ -3807,7 +4013,9 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                                 stopTurnTimer();
                                 if (totalGameTimer != null) totalGameTimer.stop();
                                 long duration = System.currentTimeMillis() - gameStartTimeMillis;
-                                showGameOverDialog(timedOutPlayer.equals(localHuman), "GAME OVER\n\n" + timedOutPlayer + " won the match!", duration);
+                                boolean humanWon = timedOutPlayer.equals(localHuman);
+                                recordAiMatchOutcome(humanWon);
+                                showGameOverDialog(humanWon, "GAME OVER\n\n" + timedOutPlayer + " won the match!", duration);
                                 return;
                             }
 
@@ -3859,8 +4067,15 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
         boolean moved = aiGame.makeMove(player, fromRow, fromCol, toRow, toCol);
         if (!moved) {
+            SoundEngine.playInvalid();
             setStatus("Invalid move. Select a piece to see valid destinations.");
             return;
+        }
+
+        if (Math.abs(toRow - fromRow) > 1 || Math.abs(toCol - fromCol) > 2) {
+            SoundEngine.playJump();
+        } else {
+            SoundEngine.playMove();
         }
 
         totalMovesInGame++;
@@ -3871,6 +4086,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         // Smooth piece animation
         boardPanel.startPieceAnimation(fromRow, fromCol, toRow, toCol, player, () -> {
             boardPanel.updateState(BoardState.parse(aiGame.getBoard().getBoardState().toString()), aiGame.getCurrentPlayer());
+            updatePlayerProgressCounts(boardPanel.getState());
 
             if (aiGame.isFinished() || aiGame.getBoard().hasPlayerWon(player)) {
                 isGameActive = false;
@@ -3878,6 +4094,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                 stopTurnTimer();
                 if (totalGameTimer != null) totalGameTimer.stop();
                 long duration = System.currentTimeMillis() - gameStartTimeMillis;
+                recordAiMatchOutcome(true);
                 showGameOverDialog(true, "🏆 YOU WON!\n\nAll 10 pieces reached the target.", duration);
                 return;
             }
@@ -3969,6 +4186,12 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             return;
         }
 
+        if (Math.abs(bestMove.toRow - bestMove.fromRow) > 1 || Math.abs(bestMove.toCol - bestMove.fromCol) > 2) {
+            SoundEngine.playJump();
+        } else {
+            SoundEngine.playMove();
+        }
+
         totalMovesInGame++;
         updateEastTimerDisplay();
 
@@ -3977,6 +4200,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         // Smooth piece animation for Computer move
         boardPanel.startPieceAnimation(bestMove.fromRow, bestMove.fromCol, bestMove.toRow, bestMove.toCol, botName, () -> {
             boardPanel.updateState(BoardState.parse(aiGame.getBoard().getBoardState().toString()), aiGame.getCurrentPlayer());
+            updatePlayerProgressCounts(boardPanel.getState());
 
             if (aiGame.isFinished() || aiGame.getBoard().hasPlayerWon(botName)) {
                 isGameActive = false;
@@ -3985,6 +4209,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                 stopTurnTimer();
                 if (totalGameTimer != null) totalGameTimer.stop();
                 long duration = System.currentTimeMillis() - gameStartTimeMillis;
+                recordAiMatchOutcome(false);
                 showGameOverDialog(false, "GAME OVER\n\n" + botName + " won the match!", duration);
                 return;
             }
@@ -4207,6 +4432,11 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
     // ------------------------------------------------------------------
 
     private void showGameOverDialog(boolean playerWon, String titleAndMsg, long durationMillis) {
+        if (playerWon) {
+            SoundEngine.playWin();
+        } else {
+            SoundEngine.playLose();
+        }
         JDialog dialog = new JDialog(this, playerWon ? "Victory!" : "Game Over", true);
         dialog.setLayout(new BorderLayout());
 
@@ -4362,16 +4592,16 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         eastTurnPlayerLabel.setText(activePlayer != null ? activePlayer : "Player");
 
         if (isMyTurn) {
-            eastTurnBadgeLabel.setText("⭐ YOUR TURN");
-            eastTurnBadgeLabel.setForeground(new Color(0x7A4B00));
-            eastTurnBadgeLabel.setBackground(CANDY_YELLOW);
+            eastTurnBadgeLabel.setText("★ YOUR TURN");
+            eastTurnBadgeLabel.setForeground(Color.WHITE);
+            eastTurnBadgeLabel.setBackground(CANDY_GREEN);
             eastStatusNoticeLabel.setText("Select a marble to move");
         } else {
-            eastTurnBadgeLabel.setText("⏳ WAITING...");
-            eastTurnBadgeLabel.setForeground(MUTED);
-            eastTurnBadgeLabel.setBackground(BG_ALT);
+            eastTurnBadgeLabel.setText("• WAITING");
+            eastTurnBadgeLabel.setForeground(CANDY_PURPLE);
+            eastTurnBadgeLabel.setBackground(new Color(0xE0, 0xF2, 0xFE));
             if ("Computer".equals(activePlayer) || "AI".equals(activePlayer)) {
-                eastStatusNoticeLabel.setText("Computer is planning move...");
+                eastStatusNoticeLabel.setText("Computer is planning...");
             } else {
                 eastStatusNoticeLabel.setText((activePlayer != null ? activePlayer : "Opponent") + " is thinking...");
             }
@@ -4390,7 +4620,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             eastTurnTimerLabel.setForeground(CANDY_GREEN);
         }
 
-        if (isGameActive && gameStartTimeMillis > 0) {
+        if (isGameActive && !isGamePaused && gameStartTimeMillis > 0) {
             long elapsedSec = (System.currentTimeMillis() - gameStartTimeMillis) / 1000;
             eastMatchTimeLabel.setText(String.format("⏱ %02d:%02d", elapsedSec / 60, elapsedSec % 60));
         }
@@ -4399,6 +4629,9 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
     private void appendChatMessage(String sender, String message) {
         String displaySender = (myUsername != null && myUsername.equals(sender)) ? "You" : sender;
+        if (!"You".equals(displaySender)) {
+            SoundEngine.playChat();
+        }
         String line = displaySender + ": " + message + "\n";
         currentChatLog.append(line);
         if (activeChatHistoryArea != null) {
@@ -4406,6 +4639,96 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             activeChatHistoryArea.setCaretPosition(activeChatHistoryArea.getDocument().getLength());
         }
         setStatus("💬 " + displaySender + ": " + message);
+    }
+
+    private void triggerAiChatReply(String userText, int delayMs) {
+        String reply = generateComputerChatReply(userText);
+        Timer t = new Timer(delayMs, evt -> {
+            ((Timer) evt.getSource()).stop();
+            appendChatMessage("Computer", reply);
+        });
+        t.setRepeats(false);
+        t.start();
+    }
+
+    public String generateComputerChatReply(String userMsg) {
+        String raw = userMsg == null ? "" : userMsg.trim();
+        String msg = raw.toLowerCase();
+        String human = (myUsername != null && !myUsername.isBlank()) ? myUsername : "You";
+
+        int myGoal = 0;
+        int botGoal = 0;
+        for (int slot = 0; slot < 6; slot++) {
+            JPanel slotPanel = playerSlots[slot];
+            if (slotPanel != null && slotPanel.getComponentCount() > 0 && slotPanel.getComponent(0) instanceof PlayerCardPanel) {
+                PlayerCardPanel card = (PlayerCardPanel) slotPanel.getComponent(0);
+                if (card.isLocalHuman) {
+                    myGoal = card.goalCount;
+                } else if ("Computer".equals(card.playerName) || "AI".equals(card.playerName)) {
+                    botGoal = card.goalCount;
+                }
+            }
+        }
+
+        String candidate;
+        if (msg.contains("how are you") || msg.contains("how r u") || msg.contains("whats up") || msg.contains("what's up")) {
+            candidate = "I'm doing great and ready for Move #" + (totalMovesInGame + 1) + "! How is your game going?";
+        } else if (msg.matches(".*\\b(hi|hello|hey|hii|helo|yo|sup|morning|evening|afternoon)\\b.*") || msg.equals("hi!")) {
+            candidate = "Hello! Ready for a fun match on " + aiDifficulty + " difficulty. Good luck!";
+        } else if (msg.contains("turn") || msg.contains("whose") || msg.contains("waiting")) {
+            boolean myTurn = human.equals(currentActivePlayerName);
+            candidate = myTurn
+                    ? "It's YOUR turn right now (" + turnSecondsRemaining + "s left on the clock)."
+                    : "It's " + (currentActivePlayerName.isBlank() ? "Computer" : currentActivePlayerName) + "'s turn right now!";
+        } else if (msg.contains("score") || msg.contains("win") || msg.contains("goal") || msg.contains("progress") || msg.contains("ahead") || msg.contains("lead") || msg.contains("point")) {
+            candidate = "Current score: You have " + myGoal + "/10 vs Computer " + botGoal + "/10 in the target corner (Moves: " + totalMovesInGame + ").";
+        } else if (msg.contains("time") || msg.contains("timer") || msg.contains("clock") || msg.contains("pause")) {
+            String mt = eastMatchTimeLabel.getText().replace("⏱", "").trim();
+            candidate = isGamePaused
+                    ? "The match is currently paused at " + mt + " (" + turnSecondsRemaining + "s left this turn)."
+                    : "Match time is " + mt + " with " + turnSecondsRemaining + "s remaining on the current turn.";
+        } else if (msg.contains("help") || msg.contains("hint") || msg.contains("rule") || msg.contains("how to")
+                || msg.contains("stuck") || msg.contains("tip")
+                || (msg.contains("jump") && (msg.contains("how") || msg.contains("can") || msg.contains("why") || msg.contains("?")))) {
+            candidate = "Tip: Line up marbles diagonally to chain multi-jumps across the center, or click HINT below to spotlight a strong move!";
+        } else if (msg.contains("easy") || msg.contains("medium") || msg.contains("hard") || msg.contains("tough") || msg.contains("smart") || msg.contains("difficulty") || msg.contains("bot")) {
+            candidate = "I'm playing on " + aiDifficulty + " mode - keep watching the middle jump lanes!";
+        } else if (msg.contains("gg") || msg.contains("good game")) {
+            candidate = "Good game! You're making some sharp moves out there.";
+        } else if (msg.contains("nice") || msg.contains("great") || msg.contains("awesome") || msg.contains("well played") || msg.equals("wp") || msg.contains("cool")) {
+            candidate = "Thanks! Watching your formation closely too - your move!";
+        } else if (msg.contains("wow") || msg.contains("omg") || msg.contains("amazing") || msg.contains("crazy")) {
+            candidate = "Wait until you see the next jump chain!";
+        } else if (msg.contains("hmm") || msg.contains("think")) {
+            candidate = "Take your time planning your jump chain!";
+        } else if (msg.contains("gl") || msg.contains("luck")) {
+            candidate = "Good luck to you too! Let's see who finishes all 10 first.";
+        } else if (msg.contains("thank") || msg.equals("ty") || msg.equals("thx")) {
+            candidate = "You're welcome! Enjoy the match.";
+        } else if (msg.contains("sorry") || msg.contains("oops") || msg.contains("mistake")) {
+            candidate = "No worries - plenty of board left to make a comeback!";
+        } else if (msg.contains("bye") || msg.contains("cya") || msg.contains("see you") || msg.contains("quit") || msg.contains("exit") || msg.contains("leave")) {
+            candidate = "Thanks for playing! Hope we match again soon.";
+        } else {
+            String preview = raw.length() > 28 ? raw.substring(0, 28) + "..." : raw;
+            String[] dynamicReplies = {
+                    "Got your message (\"" + preview + "\")! Keep an eye on the center lanes at Move #" + totalMovesInGame + ".",
+                    "Haha, \"" + preview + "\" - let's see who gets to 10/10 first (You: " + myGoal + ", Me: " + botGoal + ")!",
+                    "I read \"" + preview + "\"! Planning my next step carefully on " + aiDifficulty + " mode.",
+                    "Interesting point on \"" + preview + "\"! Ready whenever you play your next marble."
+            };
+            int idx = Math.abs(raw.hashCode() + totalMovesInGame) % dynamicReplies.length;
+            candidate = dynamicReplies[idx];
+            if (candidate.equals(lastComputerChatReply)) {
+                candidate = dynamicReplies[(idx + 1) % dynamicReplies.length];
+            }
+        }
+
+        if (candidate.equals(lastComputerChatReply)) {
+            candidate = candidate + " (Move #" + totalMovesInGame + ")";
+        }
+        lastComputerChatReply = candidate;
+        return candidate;
     }
 
     private void sendQuickEmote(String emote) {
@@ -4416,68 +4739,89 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             setStatus("Emote: " + emote);
             appendChatMessage("You", emote);
             if (isAiMode) {
-                Timer t = new Timer(800, e -> {
-                    ((Timer) e.getSource()).stop();
-                    appendChatMessage("Computer", "👏 Good game!");
-                });
-                t.setRepeats(false);
-                t.start();
+                triggerAiChatReply(emote, 700);
             }
         }
     }
 
     private void showChatDialog() {
-        JDialog chatDialog = new JDialog(this, "Match Chat & Emotes", false);
-        chatDialog.setSize(380, 440);
-        chatDialog.setLocationRelativeTo(this);
-        chatDialog.setLayout(new BorderLayout(8, 8));
-        chatDialog.getContentPane().setBackground(BG);
+        JDialog chatDialog = new JDialog(this, "Match Chat & Reactions", false);
+        chatDialog.setLayout(new BorderLayout());
 
-        JPanel content = new JPanel(new BorderLayout(8, 8));
-        content.setOpaque(false);
-        content.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+        CandyWorldBackgroundPanel bg = new CandyWorldBackgroundPanel(new BorderLayout());
+        bg.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+
+        ChineseCheckersCardPanel content = new ChineseCheckersCardPanel();
+        content.setLayout(new BorderLayout(8, 10));
+        content.setPreferredSize(new Dimension(380, 430));
+        content.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
+
+        JLabel chatHdr = new JLabel("💬  MATCH CHAT & REACTIONS");
+        chatHdr.setFont(SECTION_FONT);
+        chatHdr.setForeground(CANDY_PURPLE);
+        content.add(chatHdr, BorderLayout.NORTH);
 
         JTextArea chatHistory = new JTextArea();
         chatHistory.setEditable(false);
-        chatHistory.setFont(BODY_FONT);
-        chatHistory.setBackground(PANEL_LIGHT);
-        chatHistory.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
-        chatHistory.append("💬 Match Chat\n");
-        chatHistory.append("-----------------------------\n");
+        chatHistory.setLineWrap(true);
+        chatHistory.setWrapStyleWord(true);
+        chatHistory.setFont(new Font("SansSerif", Font.PLAIN, 13));
+        chatHistory.setForeground(TEXT);
+        chatHistory.setBackground(new Color(0xF5, 0xFB, 0xFF));
+        chatHistory.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
         if (isAiMode) {
-            chatHistory.append("System: You are playing against Computer.\n");
+            chatHistory.append("System: Playing against Computer.\n");
         } else {
             chatHistory.append("System: Connected to room " + currentRoomId + ".\n");
         }
         chatHistory.append(currentChatLog.toString());
+        chatHistory.setCaretPosition(chatHistory.getDocument().getLength());
         activeChatHistoryArea = chatHistory;
 
         chatDialog.addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosed(WindowEvent e) {
                 activeChatHistoryArea = null;
+                bg.stopTimer();
             }
             @Override
             public void windowClosing(WindowEvent e) {
                 activeChatHistoryArea = null;
+                bg.stopTimer();
             }
         });
 
         JScrollPane scroll = new JScrollPane(chatHistory);
-        scroll.setBorder(BorderFactory.createLineBorder(PANEL_BORDER, 1));
+        scroll.setBorder(BorderFactory.createLineBorder(new Color(0x7D, 0xD3, 0xFC), 1, true));
         content.add(scroll, BorderLayout.CENTER);
 
-        JPanel emotesBar = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 4));
+        JPanel emotesBar = new JPanel(new FlowLayout(FlowLayout.CENTER, 5, 4));
         emotesBar.setOpaque(false);
-        String[] quickies = {"👏", "🔥", "🎉", "🤔", "👋", "🚀", "❤️"};
+        String[] quickies = {"GG!", "Nice!", "Wow!", "Hmm", "GL!", "Thanks", "Hi!"};
         for (String q : quickies) {
-            JButton qb = new JButton(q);
-            qb.setFont(new Font("Segoe UI Emoji", Font.PLAIN, 18));
-            qb.setMargin(new Insets(2, 6, 2, 6));
+            JButton qb = new JButton(q) {
+                @Override
+                protected void paintComponent(Graphics g) {
+                    Graphics2D g2 = (Graphics2D) g.create();
+                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    Color fill = getModel().isPressed() ? new Color(0xBA, 0xE6, 0xFD)
+                            : (getModel().isRollover() ? new Color(0xE0, 0xF2, 0xFE) : Color.WHITE);
+                    g2.setColor(fill);
+                    g2.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, getHeight(), getHeight());
+                    g2.setColor(new Color(0x7D, 0xD3, 0xFC));
+                    g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, getHeight(), getHeight());
+                    g2.dispose();
+                    super.paintComponent(g);
+                }
+            };
+            qb.setFont(new Font("SansSerif", Font.BOLD, 11));
+            qb.setForeground(TEXT);
+            qb.setMargin(new Insets(4, 9, 4, 9));
             qb.setFocusPainted(false);
             qb.setContentAreaFilled(false);
+            qb.setBorderPainted(false);
+            qb.setOpaque(false);
             qb.setCursor(new Cursor(Cursor.HAND_CURSOR));
-            qb.setBorder(BorderFactory.createLineBorder(PANEL_BORDER, 1));
             qb.addActionListener(e -> sendQuickEmote(q));
             emotesBar.add(qb);
         }
@@ -4486,7 +4830,9 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         inputRow.setOpaque(false);
         JTextField inputField = new JTextField();
         inputField.setFont(BODY_FONT);
-        JButton sendBtn = createGameButton("SEND", CANDY_PURPLE, PURPLE_HOVER, 80, 36);
+        ThemedInputField styledInput = new ThemedInputField("💬", inputField);
+        styledInput.setPreferredSize(new Dimension(240, 38));
+        JButton sendBtn = createGameButton("SEND", CANDY_PURPLE, PURPLE_HOVER, 86, 38);
 
         ActionListener sendAction = e -> {
             String text = inputField.getText().trim();
@@ -4496,12 +4842,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                     client.send("CHAT", currentRoomId, text);
                 } else if (isAiMode) {
                     appendChatMessage("You", text);
-                    Timer t = new Timer(600, evt -> {
-                        ((Timer) evt.getSource()).stop();
-                        appendChatMessage("Computer", "Good move! Let's see your next turn.");
-                    });
-                    t.setRepeats(false);
-                    t.start();
+                    triggerAiChatReply(text, 600);
                 } else {
                     appendChatMessage("You", text);
                 }
@@ -4510,7 +4851,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         sendBtn.addActionListener(sendAction);
         inputField.addActionListener(sendAction);
 
-        inputRow.add(inputField, BorderLayout.CENTER);
+        inputRow.add(styledInput, BorderLayout.CENTER);
         inputRow.add(sendBtn, BorderLayout.EAST);
 
         JPanel southBox = new JPanel(new BorderLayout(0, 6));
@@ -4519,7 +4860,10 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         southBox.add(inputRow, BorderLayout.SOUTH);
         content.add(southBox, BorderLayout.SOUTH);
 
-        chatDialog.add(content, BorderLayout.CENTER);
+        bg.add(content, BorderLayout.CENTER);
+        chatDialog.setContentPane(bg);
+        chatDialog.pack();
+        chatDialog.setLocationRelativeTo(this);
         chatDialog.setVisible(true);
     }
 
@@ -4584,21 +4928,65 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             setStatus("No active game in progress.");
             return;
         }
+
+        // Freeze all match & turn timers while paused
+        isGamePaused = true;
+        pauseStartTimeMillis = System.currentTimeMillis();
+        stopTurnTimer();
+        if (totalGameTimer != null) {
+            totalGameTimer.stop();
+        }
+        final boolean aiWasPending = isAiMode && (isAiThinking || (aiDelayTimer != null && aiDelayTimer.isRunning())
+                || isComputerPlayer(currentActivePlayerName));
+        cancelAiTask();
+        boardPanel.setInteractive(false);
+        setStatus("⏸ Game paused — time stopped.");
+
+        final boolean[] deferredAction = {false};
+        Runnable resumeGame = () -> {
+            if (!isGameActive || !isGamePaused) return;
+            long pausedDuration = Math.max(0, System.currentTimeMillis() - pauseStartTimeMillis);
+            if (gameStartTimeMillis > 0) {
+                gameStartTimeMillis += pausedDuration;
+            }
+            isGamePaused = false;
+            pauseStartTimeMillis = 0;
+
+            if (totalGameTimer != null) {
+                totalGameTimer.start();
+            } else {
+                startTotalGameTimer();
+            }
+            resumeTurnTimerWithoutReset();
+
+            String player = (myUsername != null && !myUsername.isBlank()) ? myUsername : "You";
+            if (isAiMode && isComputerPlayer(currentActivePlayerName)) {
+                if (aiWasPending) {
+                    scheduleAiMove();
+                }
+            } else if (player.equals(currentActivePlayerName)) {
+                boardPanel.setInteractive(true);
+            }
+            setStatus("▶ Game resumed.");
+        };
+
         JDialog pauseDialog = new JDialog(this, "Game Paused", true);
         pauseDialog.setLayout(new BorderLayout());
-        pauseDialog.getContentPane().setBackground(BG);
 
-        JPanel content = new JPanel();
-        content.setBackground(PANEL);
-        content.setOpaque(true);
+        CandyWorldBackgroundPanel bg = new CandyWorldBackgroundPanel(new GridBagLayout());
+        bg.setBorder(BorderFactory.createEmptyBorder(18, 22, 18, 22));
+
+        BubbleOverlay pauseBubbles = new BubbleOverlay();
+        pauseDialog.setGlassPane(pauseBubbles);
+        pauseBubbles.setVisible(true);
+
+        ChineseCheckersCardPanel content = new ChineseCheckersCardPanel();
         content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
-        content.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(CANDY_PURPLE, 2),
-                BorderFactory.createEmptyBorder(24, 30, 24, 30)
-        ));
+        content.setPreferredSize(new Dimension(300, 300));
+        content.setBorder(BorderFactory.createEmptyBorder(22, 28, 22, 28));
 
         JLabel icon = new JLabel("⏸");
-        icon.setFont(new Font("SansSerif", Font.BOLD, 40));
+        icon.setFont(new Font("SansSerif", Font.BOLD, 38));
         icon.setForeground(CANDY_PURPLE);
         icon.setAlignmentX(Component.CENTER_ALIGNMENT);
         content.add(icon);
@@ -4611,33 +4999,60 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
         content.add(Box.createVerticalStrut(18));
 
-        JButton resumeBtn = createGameButton("▶ RESUME", CANDY_GREEN, GREEN_HOVER, 180, 42);
+        JButton resumeBtn = createGameButton("▶ RESUME", CANDY_GREEN, GREEN_HOVER, 195, 42);
         resumeBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
         resumeBtn.addActionListener(e -> pauseDialog.dispose());
         content.add(resumeBtn);
         content.add(Box.createVerticalStrut(10));
 
-        JButton settingsBtn = createGameButton("⚙ SETTINGS", CANDY_CYAN, CYAN_HOVER, 180, 42);
+        JButton settingsBtn = createGameButton("⚙ SETTINGS", CANDY_CYAN, CYAN_HOVER, 195, 42);
         settingsBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
         settingsBtn.addActionListener(e -> {
+            deferredAction[0] = true;
             pauseDialog.dispose();
             showSettingsDialog();
+            resumeGame.run();
         });
         content.add(settingsBtn);
         content.add(Box.createVerticalStrut(10));
 
-        JButton resignBtn = createGameButton("🏳 RESIGN / EXIT", CANDY_RED, RED_HOVER, 180, 42);
+        JButton resignBtn = createGameButton("🏳 RESIGN / EXIT", CANDY_RED, RED_HOVER, 195, 42);
         resignBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
         resignBtn.addActionListener(e -> {
+            deferredAction[0] = true;
             pauseDialog.dispose();
             handlePlayerVoluntaryExit();
+            if (isGameActive && isGamePaused) {
+                resumeGame.run();
+            }
         });
         content.add(resignBtn);
 
-        pauseDialog.add(content, BorderLayout.CENTER);
+        pauseDialog.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosed(WindowEvent e) {
+                bg.stopTimer();
+                if (!deferredAction[0]) {
+                    resumeGame.run();
+                }
+            }
+            @Override
+            public void windowClosing(WindowEvent e) {
+                if (!deferredAction[0]) {
+                    resumeGame.run();
+                }
+            }
+        });
+
+        bg.add(content);
+        pauseDialog.setContentPane(bg);
         pauseDialog.pack();
+        pauseDialog.setResizable(false);
         pauseDialog.setLocationRelativeTo(this);
         pauseDialog.setVisible(true);
+        if (!deferredAction[0] && isGamePaused) {
+            resumeGame.run();
+        }
     }
 
     private void onResetClicked() {
@@ -4662,6 +5077,9 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
     private void cleanupActiveGame() {
         isGameActive = false;
+        isGamePaused = false;
+        pauseStartTimeMillis = 0;
+        lastComputerChatReply = "";
         cancelAiTask();
         stopTurnTimer();
         if (totalGameTimer != null) {
@@ -4829,6 +5247,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             }
         }
 
+        SoundEngine.shutdown();
         dispose();
         System.exit(0);
     }
@@ -4848,11 +5267,13 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
     }
 
     private JPanel createSettingsForm(boolean isDialog, JDialog parentDialog) {
+        final boolean hideServerSection = isGameActive;
+
         ChineseCheckersCardPanel card = new ChineseCheckersCardPanel();
         card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.setBorder(BorderFactory.createEmptyBorder(18, 24, 18, 24));
-        card.setPreferredSize(new Dimension(540, 520));
-        card.setMaximumSize(new Dimension(560, 530));
+        card.setBorder(BorderFactory.createEmptyBorder(18, 26, 18, 26));
+        card.setPreferredSize(new Dimension(580, hideServerSection ? 375 : 530));
+        card.setMaximumSize(new Dimension(600, hideServerSection ? 390 : 540));
 
         // 1. Header with Star Logo, Title, Subtitle, and Marbles Bar
         JPanel header = new JPanel();
@@ -4865,14 +5286,16 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         header.add(logo);
         header.add(Box.createVerticalStrut(6));
 
-        JLabel titleLbl = new JLabel("⚙   GAME SETTINGS & OPTIONS");
-        titleLbl.setFont(TITLE_FONT);
+        JLabel titleLbl = new JLabel("⚙   GAME SETTINGS & OPTIONS", SwingConstants.CENTER);
+        titleLbl.setFont(new Font("SansSerif", Font.BOLD, 22));
         titleLbl.setForeground(CANDY_PURPLE);
         titleLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
         header.add(titleLbl);
         header.add(Box.createVerticalStrut(2));
 
-        JLabel subLbl = new JLabel("Customize Audio, Server & Player Profile");
+        JLabel subLbl = new JLabel(hideServerSection
+                ? "Audio, Sound Effects & Volume"
+                : "Audio, Server & Network Options", SwingConstants.CENTER);
         subLbl.setFont(new Font("SansSerif", Font.PLAIN, 12));
         subLbl.setForeground(MUTED);
         subLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -4895,19 +5318,23 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         JPanel audioCard = cardPanel();
         audioCard.setLayout(new BoxLayout(audioCard, BoxLayout.Y_AXIS));
         audioCard.setAlignmentX(Component.CENTER_ALIGNMENT);
-        audioCard.setMaximumSize(new Dimension(520, 135));
+        audioCard.setMaximumSize(new Dimension(530, 140));
 
         JLabel audioHdr = new JLabel("🔊   AUDIO & SOUND EFFECTS");
         audioHdr.setFont(SECTION_FONT);
         audioHdr.setForeground(CANDY_CYAN);
+        audioHdr.setAlignmentX(Component.LEFT_ALIGNMENT);
         audioCard.add(audioHdr);
         audioCard.add(Box.createVerticalStrut(6));
 
         JCheckBox sfxBox = createThemedCheckBox("Sound Effects (SFX) & Move Chimes", soundFxEnabled);
+        sfxBox.setAlignmentX(Component.LEFT_ALIGNMENT);
         JCheckBox musicBox = createThemedCheckBox("Background Ambience & Music", musicEnabled);
+        musicBox.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JPanel volRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         volRow.setOpaque(false);
+        volRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         JLabel volIcon = new JLabel("🔉");
         volIcon.setFont(new Font("Segoe UI Emoji", Font.PLAIN, 15));
         JLabel volLabel = new JLabel("Volume:");
@@ -4929,7 +5356,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         styleButton(testSfxBtn, CANDY_CYAN);
         testSfxBtn.setFont(new Font("SansSerif", Font.BOLD, 11));
         testSfxBtn.setPreferredSize(new Dimension(65, 26));
-        testSfxBtn.addActionListener(e -> Toolkit.getDefaultToolkit().beep());
+        testSfxBtn.addActionListener(e -> SoundEngine.playTestChime(volSlider.getValue()));
 
         volRow.add(volIcon);
         volRow.add(volLabel);
@@ -4944,95 +5371,104 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         audioCard.add(volRow);
 
         sections.add(audioCard);
-        sections.add(Box.createVerticalStrut(8));
+        sections.add(Box.createVerticalStrut(hideServerSection ? 14 : 8));
 
-        // ---- SECTION 2: SERVER & NETWORK (ORANGE) ----
-        JPanel connCard = cardPanel();
-        connCard.setLayout(new BoxLayout(connCard, BoxLayout.Y_AXIS));
-        connCard.setAlignmentX(Component.CENTER_ALIGNMENT);
-        connCard.setMaximumSize(new Dimension(520, 135));
+        // ---- SECTION 2: SERVER & NETWORK (Hidden during active gameplay) ----
+        final JTextField hField = hideServerSection ? null : new JTextField(lastHost, 10);
+        final JTextField pField = hideServerSection ? null : new JTextField(String.valueOf(lastPort), 5);
 
-        JLabel connHdr = new JLabel("🌐   SERVER & NETWORK CONNECTION");
-        connHdr.setFont(SECTION_FONT);
-        connHdr.setForeground(CANDY_ORANGE);
-        connCard.add(connHdr);
-        connCard.add(Box.createVerticalStrut(6));
+        if (!hideServerSection) {
+            JPanel connCard = cardPanel();
+            connCard.setLayout(new BoxLayout(connCard, BoxLayout.Y_AXIS));
+            connCard.setAlignmentX(Component.CENTER_ALIGNMENT);
+            connCard.setMaximumSize(new Dimension(530, 140));
 
-        JPanel connInputs = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        connInputs.setOpaque(false);
+            JLabel connHdr = new JLabel("🌐   SERVER & NETWORK");
+            connHdr.setFont(SECTION_FONT);
+            connHdr.setForeground(CANDY_ORANGE);
+            connHdr.setAlignmentX(Component.LEFT_ALIGNMENT);
+            connCard.add(connHdr);
+            connCard.add(Box.createVerticalStrut(6));
 
-        JTextField hField = new JTextField(lastHost, 10);
-        ThemedInputField hostInput = new ThemedInputField("🌐", hField);
-        hostInput.setPreferredSize(new Dimension(240, 36));
+            JPanel connInputs = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+            connInputs.setOpaque(false);
+            connInputs.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JTextField pField = new JTextField(String.valueOf(lastPort), 5);
-        ThemedInputField portInput = new ThemedInputField("🔌", pField);
-        portInput.setPreferredSize(new Dimension(130, 36));
+            ThemedInputField hostInput = new ThemedInputField("🌐", hField);
+            hostInput.setPreferredSize(new Dimension(250, 36));
 
-        connInputs.add(hostInput);
-        connInputs.add(portInput);
-        connCard.add(connInputs);
-        connCard.add(Box.createVerticalStrut(6));
+            ThemedInputField portInput = new ThemedInputField("🔌", pField);
+            portInput.setPreferredSize(new Dimension(135, 36));
 
-        JPanel connStatusRow = new JPanel(new BorderLayout());
-        connStatusRow.setOpaque(false);
+            connInputs.add(hostInput);
+            connInputs.add(portInput);
+            connCard.add(connInputs);
+            connCard.add(Box.createVerticalStrut(6));
 
-        boolean connected = (client != null && client.isConnected());
-        JLabel stBadge = new JLabel(connected ? "● Connected (" + lastHost + ":" + lastPort + ")" : "● Disconnected");
-        stBadge.setFont(new Font("SansSerif", Font.BOLD, 12));
-        stBadge.setForeground(connected ? CANDY_GREEN : MUTED);
-        connStatusRow.add(stBadge, BorderLayout.WEST);
+            JPanel connStatusRow = new JPanel(new BorderLayout());
+            connStatusRow.setOpaque(false);
+            connStatusRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JButton testConnBtn = new JButton("⚡ Test Server");
-        styleButton(testConnBtn, CANDY_ORANGE);
-        testConnBtn.setFont(new Font("SansSerif", Font.BOLD, 11));
-        testConnBtn.setPreferredSize(new Dimension(125, 26));
-        testConnBtn.addActionListener(e -> {
-            stBadge.setText("● Testing connection...");
-            stBadge.setForeground(CANDY_YELLOW);
-            String testHost = hField.getText().trim();
-            int testPort = lastPort;
-            try {
-                testPort = Integer.parseInt(pField.getText().trim());
-            } catch (NumberFormatException ignored) {}
-            final int finalPort = testPort;
-            connectSocketAsync(testHost, finalPort, () -> {
-                stBadge.setText("● Connected (" + testHost + ":" + finalPort + ")");
-                stBadge.setForeground(CANDY_GREEN);
-                updateHomeServerStatus(true);
-            }, err -> {
-                stBadge.setText("● Offline (" + testHost + ":" + finalPort + ")");
-                stBadge.setForeground(CANDY_RED);
-                updateHomeServerStatus(false);
+            boolean connected = (client != null && client.isConnected());
+            JLabel stBadge = new JLabel(connected ? "● Connected (" + lastHost + ":" + lastPort + ")" : "● Disconnected");
+            stBadge.setFont(new Font("SansSerif", Font.BOLD, 12));
+            stBadge.setForeground(connected ? CANDY_GREEN : MUTED);
+            connStatusRow.add(stBadge, BorderLayout.WEST);
+
+            JButton testConnBtn = new JButton("⚡ Test Server");
+            styleButton(testConnBtn, CANDY_ORANGE);
+            testConnBtn.setFont(new Font("SansSerif", Font.BOLD, 11));
+            testConnBtn.setPreferredSize(new Dimension(125, 26));
+            testConnBtn.addActionListener(e -> {
+                stBadge.setText("● Testing connection...");
+                stBadge.setForeground(CANDY_YELLOW);
+                String testHost = hField.getText().trim();
+                int testPort = lastPort;
+                try {
+                    testPort = Integer.parseInt(pField.getText().trim());
+                } catch (NumberFormatException ignored) {}
+                final int finalPort = testPort;
+                connectSocketAsync(testHost, finalPort, () -> {
+                    stBadge.setText("● Connected (" + testHost + ":" + finalPort + ")");
+                    stBadge.setForeground(CANDY_GREEN);
+                    updateHomeServerStatus(true);
+                }, err -> {
+                    stBadge.setText("● Offline (" + testHost + ":" + finalPort + ")");
+                    stBadge.setForeground(CANDY_RED);
+                    updateHomeServerStatus(false);
+                });
             });
-        });
-        connStatusRow.add(testConnBtn, BorderLayout.EAST);
+            connStatusRow.add(testConnBtn, BorderLayout.EAST);
 
-        connCard.add(connStatusRow);
-        sections.add(connCard);
-        sections.add(Box.createVerticalStrut(12));
+            connCard.add(connStatusRow);
+            sections.add(connCard);
+            sections.add(Box.createVerticalStrut(12));
+        }
 
         card.add(sections);
 
         // ---- FOOTER ACTION BUTTONS ----
-        JPanel btnRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 0));
+        JPanel btnRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 0));
         btnRow.setOpaque(false);
         btnRow.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        JButton saveBtn = createGameButton("💾   SAVE SETTINGS", CANDY_GREEN, GREEN_HOVER, 170, 42);
+        JButton saveBtn = createGameButton("💾   SAVE SETTINGS", CANDY_GREEN, GREEN_HOVER, 210, 42);
         saveBtn.addActionListener(e -> {
             soundFxEnabled = sfxBox.isSelected();
             musicEnabled = musicBox.isSelected();
             audioVolume = volSlider.getValue();
+            SoundEngine.configure(soundFxEnabled, musicEnabled, audioVolume);
 
-            String newHost = hField.getText().trim();
-            try {
-                int newPort = Integer.parseInt(pField.getText().trim());
-                lastHost = newHost;
-                lastPort = newPort;
-                hostField.setText(newHost);
-                portField.setText(String.valueOf(newPort));
-            } catch (NumberFormatException ignored) {}
+            if (!hideServerSection && hField != null && pField != null) {
+                String newHost = hField.getText().trim();
+                try {
+                    int newPort = Integer.parseInt(pField.getText().trim());
+                    lastHost = newHost;
+                    lastPort = newPort;
+                    hostField.setText(newHost);
+                    portField.setText(String.valueOf(newPort));
+                } catch (NumberFormatException ignored) {}
+            }
 
             updateSettingsStatus();
             setStatus("Settings saved successfully.");
@@ -5043,7 +5479,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             }
         });
 
-        JButton resetBtn = createGameButton("🔄   DEFAULTS", SECONDARY_BTN, SECONDARY_BTN_HOVER, 135, 42);
+        JButton resetBtn = createGameButton("🔄   DEFAULTS", SECONDARY_BTN, SECONDARY_BTN_HOVER, 145, 42);
         resetBtn.addActionListener(e -> {
             sfxBox.setSelected(true);
             musicBox.setSelected(false);
@@ -5055,11 +5491,11 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         btnRow.add(resetBtn);
 
         if (isDialog) {
-            JButton closeBtn = createGameButton("✕   CLOSE", CANDY_CYAN, CYAN_HOVER, 120, 42);
+            JButton closeBtn = createGameButton("✕   CLOSE", CANDY_CYAN, CYAN_HOVER, 125, 42);
             closeBtn.addActionListener(e -> parentDialog.dispose());
             btnRow.add(closeBtn);
         } else {
-            JButton backBtn = createGameButton("←   MAIN MENU", CANDY_CYAN, CYAN_HOVER, 150, 42);
+            JButton backBtn = createGameButton("←   MAIN MENU", CANDY_CYAN, CYAN_HOVER, 155, 42);
             backBtn.addActionListener(e -> cardLayout.show(cards, MAIN_MENU));
             btnRow.add(backBtn);
         }
@@ -5076,8 +5512,131 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         return wrapWithGear(center);
     }
 
+    private JPanel createFieldLabelRow(String text, int maxWidth) {
+        JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        row.setOpaque(false);
+        row.setPreferredSize(new Dimension(maxWidth, 18));
+        row.setMaximumSize(new Dimension(maxWidth, 18));
+        row.setAlignmentX(Component.CENTER_ALIGNMENT);
+        JLabel lbl = new JLabel(text);
+        lbl.setFont(new Font("SansSerif", Font.BOLD, 11));
+        lbl.setForeground(MUTED);
+        row.add(lbl);
+        return row;
+    }
+
+    private JButton createAuthTabButton(String text, Color activeColor, java.util.function.BooleanSupplier isActive) {
+        JButton btn = new JButton(text) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                int w = getWidth();
+                int h = getHeight();
+                boolean active = isActive.getAsBoolean();
+                boolean hover = getModel().isRollover();
+                if (active) {
+                    g2.setColor(activeColor);
+                    g2.fillRoundRect(0, 0, w, h, h, h);
+                    g2.setColor(new Color(255, 255, 255, 60));
+                    g2.fillRoundRect(4, 2, w - 8, h / 2 - 2, h / 2, h / 2);
+                } else {
+                    g2.setColor(hover ? SECONDARY_BTN_HOVER : SECONDARY_BTN);
+                    g2.fillRoundRect(0, 0, w, h, h, h);
+                    g2.setColor(new Color(0x7D, 0xD3, 0xFC, 190));
+                    g2.setStroke(new BasicStroke(1.3f));
+                    g2.drawRoundRect(1, 1, w - 3, h - 3, h - 2, h - 2);
+                }
+                g2.dispose();
+                setForeground(active ? Color.WHITE : TEXT);
+                super.paintComponent(g);
+            }
+        };
+        btn.setFont(new Font("SansSerif", Font.BOLD, 13));
+        btn.setContentAreaFilled(false);
+        btn.setBorderPainted(false);
+        btn.setFocusPainted(false);
+        btn.setOpaque(false);
+        btn.setRolloverEnabled(true);
+        btn.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        btn.setPreferredSize(new Dimension(156, 36));
+        btn.setMaximumSize(new Dimension(156, 36));
+        return btn;
+    }
+
+    private JPanel createInlineAvatarSelectorRow(int maxWidth) {
+        JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 2));
+        row.setOpaque(false);
+        row.setPreferredSize(new Dimension(maxWidth, 40));
+        row.setMaximumSize(new Dimension(maxWidth, 40));
+        row.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JLabel title = new JLabel("Avatar DP:");
+        title.setFont(new Font("SansSerif", Font.BOLD, 11));
+        title.setForeground(MUTED);
+        row.add(title);
+
+        row.add(createInlineAvatarPill("Boy DP", AVATAR_BOY, row));
+        row.add(createInlineAvatarPill("Lady DP", AVATAR_LADY, row));
+        return row;
+    }
+
+    private JPanel createInlineAvatarPill(String label, String type, JPanel parentRow) {
+        JPanel pill = new JPanel(new FlowLayout(FlowLayout.CENTER, 6, 4)) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                boolean selected = type.equals(currentAvatarType);
+                int w = getWidth();
+                int h = getHeight();
+                Color accent = type.equals(AVATAR_LADY) ? new Color(0xEC, 0x48, 0x99) : CANDY_PURPLE;
+                g2.setColor(selected ? (type.equals(AVATAR_LADY) ? new Color(0xFD, 0xF2, 0xF8) : new Color(0xE0, 0xF2, 0xFE)) : Color.WHITE);
+                g2.fillRoundRect(0, 0, w - 1, h - 1, 16, 16);
+                g2.setColor(selected ? accent : new Color(0xBA, 0xE6, 0xFD));
+                g2.setStroke(new BasicStroke(selected ? 2.0f : 1.2f));
+                g2.drawRoundRect(1, 1, w - 3, h - 3, 16, 16);
+                g2.dispose();
+            }
+        };
+        pill.setOpaque(false);
+        pill.setPreferredSize(new Dimension(112, 34));
+        pill.setCursor(new Cursor(Cursor.HAND_CURSOR));
+
+        JPanel dpMini = new JPanel() {
+            @Override
+            protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
+                Graphics2D g2 = (Graphics2D) g.create();
+                drawAvatar(g2, 0, 0, 24, type);
+                g2.dispose();
+            }
+        };
+        dpMini.setPreferredSize(new Dimension(24, 24));
+        dpMini.setOpaque(false);
+        pill.add(dpMini);
+
+        JLabel lbl = new JLabel(label);
+        lbl.setFont(new Font("SansSerif", Font.BOLD, 11));
+        lbl.setForeground(TEXT);
+        pill.add(lbl);
+
+        pill.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent e) {
+                saveAvatarType(type);
+                BubbleOverlay.spawnBubbles(pill, 10);
+                parentRow.repaint();
+            }
+        });
+        registerAvatarComponent(pill);
+        return pill;
+    }
+
     private void showIdLoginDialog() {
         JDialog dialog = new JDialog(this, "Player ID & Account", true);
+        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
         dialog.setLayout(new BorderLayout());
         activeIdDialog = dialog;
 
@@ -5086,27 +5645,29 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
         ChineseCheckersCardPanel card = new ChineseCheckersCardPanel();
         card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.setPreferredSize(new Dimension(460, 440));
-        card.setMaximumSize(new Dimension(480, 460));
-        card.setBorder(BorderFactory.createEmptyBorder(22, 28, 20, 28));
 
         boolean isLoggedIn = (myUsername != null && !myUsername.isBlank());
 
         if (isLoggedIn) {
+            card.setPreferredSize(new Dimension(460, 520));
+            card.setMaximumSize(new Dimension(480, 540));
+            card.setBorder(BorderFactory.createEmptyBorder(20, 28, 18, 28));
+
             JLabel titleLbl = new JLabel("PLAYER ID CARD");
             titleLbl.setFont(TITLE_FONT);
             titleLbl.setForeground(CANDY_PURPLE);
             titleLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
             card.add(titleLbl);
 
-            card.add(Box.createVerticalStrut(14));
+            card.add(Box.createVerticalStrut(12));
 
-            JPanel avatarRow = new JPanel(new FlowLayout(FlowLayout.CENTER));
+            JPanel avatarRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 2));
             avatarRow.setOpaque(false);
+            avatarRow.setMaximumSize(new Dimension(120, 60));
             avatarRow.add(new UserAvatarIcon(myUsername, 54));
             card.add(avatarRow);
 
-            card.add(Box.createVerticalStrut(8));
+            card.add(Box.createVerticalStrut(6));
 
             JLabel userLbl = new JLabel("@" + myUsername);
             userLbl.setFont(new Font("SansSerif", Font.BOLD, 20));
@@ -5122,9 +5683,37 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             statusBadge.setAlignmentX(Component.CENTER_ALIGNMENT);
             card.add(statusBadge);
 
-            card.add(Box.createVerticalStrut(24));
+            card.add(Box.createVerticalStrut(14));
 
-            JButton logoutBtn = createGameButton("🚪   LOG OUT / SWITCH ID", CANDY_RED, RED_HOVER, 260, 44);
+            JPanel statsBox = new JPanel(new BorderLayout());
+            statsBox.setBackground(new Color(0xEE, 0xF9, 0xFE));
+            statsBox.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(new Color(0x7D, 0xD3, 0xFC), 1, true),
+                    BorderFactory.createEmptyBorder(8, 14, 8, 14)
+            ));
+            statsBox.setMaximumSize(new Dimension(360, 58));
+            statsBox.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            JLabel statsLbl = new JLabel(formatMyStatsSummaryHtml(), SwingConstants.CENTER);
+            statsLbl.setFont(new Font("SansSerif", Font.PLAIN, 12));
+            statsLbl.setForeground(TEXT);
+            activeProfileStatsLabel = statsLbl;
+            statsBox.add(statsLbl, BorderLayout.CENTER);
+            card.add(statsBox);
+
+            if (client != null && client.isConnected()) {
+                client.send("GET_STATS");
+            }
+
+            card.add(Box.createVerticalStrut(14));
+
+            JButton lbBtn = createGameButton("🏆   LEADERBOARD", CANDY_YELLOW, YELLOW_HOVER, 260, 40);
+            lbBtn.addActionListener(e -> showLeaderboardDialog());
+            card.add(lbBtn);
+
+            card.add(Box.createVerticalStrut(10));
+
+            JButton logoutBtn = createGameButton("🚪   LOG OUT / SWITCH ID", CANDY_RED, RED_HOVER, 260, 42);
             logoutBtn.addActionListener(e -> {
                 handleLogoutAction();
                 currentGuestId = generateUniqueGuestId();
@@ -5141,32 +5730,40 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             card.add(closeBtn);
 
         } else {
-            JLabel titleLbl = new JLabel("PLAYER ID & LOGIN");
-            titleLbl.setFont(TITLE_FONT);
+            card.setPreferredSize(new Dimension(460, 565));
+            card.setMaximumSize(new Dimension(480, 585));
+            card.setBorder(BorderFactory.createEmptyBorder(18, 28, 16, 28));
+
+            JPanel headerRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 0));
+            headerRow.setOpaque(false);
+            headerRow.add(new UserAvatarIcon(currentGuestId, 34));
+            JLabel titleLbl = new JLabel("PLAYER ID & ACCOUNT");
+            titleLbl.setFont(new Font("SansSerif", Font.BOLD, 20));
             titleLbl.setForeground(CANDY_PURPLE);
-            titleLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
-            card.add(titleLbl);
+            headerRow.add(titleLbl);
+            card.add(headerRow);
 
             card.add(Box.createVerticalStrut(4));
 
-            JLabel guestNotice = new JLabel("Current: " + (currentGuestId != null ? currentGuestId : "Guest") + " (Guest Mode)");
+            JLabel guestNotice = new JLabel("Playing as " + (currentGuestId != null ? currentGuestId : "Guest") + " (Guest Mode)");
             guestNotice.setFont(BODY_FONT);
             guestNotice.setForeground(MUTED);
             guestNotice.setAlignmentX(Component.CENTER_ALIGNMENT);
             card.add(guestNotice);
 
-            card.add(Box.createVerticalStrut(14));
+            card.add(Box.createVerticalStrut(12));
 
+            final boolean[] loginTabSelected = { true };
             JPanel tabRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 0));
             tabRow.setOpaque(false);
 
-            JButton loginTabBtn = createGameButton("🔑   LOG IN", CANDY_PURPLE, PURPLE_HOVER, 150, 36);
-            JButton createTabBtn = createGameButton("✨   CREATE ID", SECONDARY_BTN, SECONDARY_BTN_HOVER, 150, 36);
+            JButton loginTabBtn = createAuthTabButton("🔑   LOG IN", CANDY_PURPLE, () -> loginTabSelected[0]);
+            JButton createTabBtn = createAuthTabButton("✨   CREATE ID", CANDY_GREEN, () -> !loginTabSelected[0]);
             tabRow.add(loginTabBtn);
             tabRow.add(createTabBtn);
             card.add(tabRow);
 
-            card.add(Box.createVerticalStrut(14));
+            card.add(Box.createVerticalStrut(12));
 
             JPanel formContainer = new JPanel(new CardLayout());
             formContainer.setOpaque(false);
@@ -5176,7 +5773,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             loginForm.setLayout(new BoxLayout(loginForm, BoxLayout.Y_AXIS));
             loginForm.setOpaque(false);
 
-            JTextField dlgLoginUser = new JTextField(15);
+            JTextField dlgLoginUser = new JTextField(loadLastUsername(), 15);
             ThemedInputField loginUserInput = new ThemedInputField("👤", dlgLoginUser);
             loginUserInput.setAlignmentX(Component.CENTER_ALIGNMENT);
 
@@ -5184,12 +5781,30 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             ThemedInputField loginPassInput = new ThemedInputField("🔒", dlgLoginPass);
             loginPassInput.setAlignmentX(Component.CENTER_ALIGNMENT);
 
+            JPanel loginShowRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+            loginShowRow.setOpaque(false);
+            loginShowRow.setMaximumSize(new Dimension(330, 24));
+            loginShowRow.setAlignmentX(Component.CENTER_ALIGNMENT);
+            JCheckBox dlgLoginShowPass = new JCheckBox("Show Password");
+            dlgLoginShowPass.setFont(new Font("SansSerif", Font.PLAIN, 12));
+            dlgLoginShowPass.setForeground(MUTED);
+            dlgLoginShowPass.setOpaque(false);
+            dlgLoginShowPass.setFocusPainted(false);
+            final char loginEcho = dlgLoginPass.getEchoChar();
+            dlgLoginShowPass.addActionListener(e ->
+                    dlgLoginPass.setEchoChar(dlgLoginShowPass.isSelected() ? (char) 0 : loginEcho));
+            loginShowRow.add(dlgLoginShowPass);
+
+            loginForm.add(createFieldLabelRow("Username (3-20: A-Z, 0-9, _)", 330));
             loginForm.add(loginUserInput);
             loginForm.add(Box.createVerticalStrut(8));
+            loginForm.add(createFieldLabelRow("Password (min 4 characters)", 330));
             loginForm.add(loginPassInput);
-            loginForm.add(Box.createVerticalStrut(12));
+            loginForm.add(Box.createVerticalStrut(4));
+            loginForm.add(loginShowRow);
+            loginForm.add(Box.createVerticalStrut(14));
 
-            JButton submitLoginBtn = createGameButton("🔑   LOG IN", CANDY_PURPLE, PURPLE_HOVER, 280, 42);
+            JButton submitLoginBtn = createGameButton("🔑   LOG IN", CANDY_PURPLE, PURPLE_HOVER, 330, 42);
             loginForm.add(submitLoginBtn);
 
             // 2. CREATE ID FORM
@@ -5205,82 +5820,141 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             ThemedInputField regPassInput = new ThemedInputField("🔒", dlgRegPass);
             regPassInput.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-            regForm.add(regUserInput);
-            regForm.add(Box.createVerticalStrut(8));
-            regForm.add(regPassInput);
-            regForm.add(Box.createVerticalStrut(12));
+            JPasswordField dlgRegConfirm = new JPasswordField(15);
+            ThemedInputField regConfirmInput = new ThemedInputField("🔒", dlgRegConfirm);
+            regConfirmInput.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-            JButton submitRegBtn = createGameButton("✨   CREATE ID", CANDY_GREEN, GREEN_HOVER, 280, 42);
+            JPanel regShowRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+            regShowRow.setOpaque(false);
+            regShowRow.setMaximumSize(new Dimension(330, 24));
+            regShowRow.setAlignmentX(Component.CENTER_ALIGNMENT);
+            JCheckBox dlgRegShowPass = new JCheckBox("Show Password");
+            dlgRegShowPass.setFont(new Font("SansSerif", Font.PLAIN, 12));
+            dlgRegShowPass.setForeground(MUTED);
+            dlgRegShowPass.setOpaque(false);
+            dlgRegShowPass.setFocusPainted(false);
+            final char regEcho = dlgRegPass.getEchoChar();
+            dlgRegShowPass.addActionListener(e -> {
+                char echo = dlgRegShowPass.isSelected() ? (char) 0 : regEcho;
+                dlgRegPass.setEchoChar(echo);
+                dlgRegConfirm.setEchoChar(echo);
+            });
+            regShowRow.add(dlgRegShowPass);
+
+            regForm.add(createFieldLabelRow("Username (3-20: A-Z, 0-9, _)", 330));
+            regForm.add(regUserInput);
+            regForm.add(Box.createVerticalStrut(6));
+            regForm.add(createFieldLabelRow("Password (min 4 chars, no '|')", 330));
+            regForm.add(regPassInput);
+            regForm.add(Box.createVerticalStrut(6));
+            regForm.add(createFieldLabelRow("Confirm Password", 330));
+            regForm.add(regConfirmInput);
+            regForm.add(Box.createVerticalStrut(4));
+            regForm.add(regShowRow);
+            regForm.add(Box.createVerticalStrut(4));
+            regForm.add(createInlineAvatarSelectorRow(330));
+            regForm.add(Box.createVerticalStrut(10));
+
+            JButton submitRegBtn = createGameButton("✨   CREATE ID", CANDY_GREEN, GREEN_HOVER, 330, 42);
             regForm.add(submitRegBtn);
 
             formContainer.add(loginForm, "LOGIN");
             formContainer.add(regForm, "REGISTER");
             card.add(formContainer);
 
-            CardLayout cl = (CardLayout) formContainer.getLayout();
-
-            loginTabBtn.addActionListener(e -> {
-                cl.show(formContainer, "LOGIN");
-                loginTabBtn.setBackground(CANDY_PURPLE);
-                loginTabBtn.setForeground(Color.WHITE);
-                createTabBtn.setBackground(SECONDARY_BTN);
-                createTabBtn.setForeground(TEXT);
-            });
-
-            createTabBtn.addActionListener(e -> {
-                cl.show(formContainer, "REGISTER");
-                createTabBtn.setBackground(CANDY_GREEN);
-                createTabBtn.setForeground(Color.WHITE);
-                loginTabBtn.setBackground(SECONDARY_BTN);
-                loginTabBtn.setForeground(TEXT);
-            });
-
             JLabel statusMsg = new JLabel(" ");
-            statusMsg.setFont(new Font("SansSerif", Font.PLAIN, 12));
+            statusMsg.setFont(new Font("SansSerif", Font.BOLD, 12));
             statusMsg.setForeground(CANDY_RED);
             statusMsg.setAlignmentX(Component.CENTER_ALIGNMENT);
             activeIdStatusLabel = statusMsg;
             card.add(Box.createVerticalStrut(6));
             card.add(statusMsg);
 
-            card.add(Box.createVerticalStrut(8));
+            card.add(Box.createVerticalStrut(6));
 
-            JButton guestBtn = createGameButton("🎮   CONTINUE AS GUEST", SECONDARY_BTN, SECONDARY_BTN_HOVER, 280, 36);
+            JButton guestBtn = createGameButton("🎮   CONTINUE AS GUEST", SECONDARY_BTN, SECONDARY_BTN_HOVER, 330, 36);
             guestBtn.addActionListener(e -> dialog.dispose());
             card.add(guestBtn);
 
+            activeAuthResetUi = () -> {
+                submitLoginBtn.setEnabled(true);
+                submitLoginBtn.setText("🔑   LOG IN");
+                submitRegBtn.setEnabled(true);
+                submitRegBtn.setText("✨   CREATE ID");
+            };
+
+            CardLayout cl = (CardLayout) formContainer.getLayout();
+
+            loginTabBtn.addActionListener(e -> {
+                loginTabSelected[0] = true;
+                if (dlgLoginUser.getText().trim().isEmpty() && !dlgRegUser.getText().trim().isEmpty()) {
+                    dlgLoginUser.setText(dlgRegUser.getText().trim());
+                }
+                cl.show(formContainer, "LOGIN");
+                statusMsg.setText(" ");
+                tabRow.repaint();
+            });
+
+            createTabBtn.addActionListener(e -> {
+                loginTabSelected[0] = false;
+                if (dlgRegUser.getText().trim().isEmpty() && !dlgLoginUser.getText().trim().isEmpty()) {
+                    dlgRegUser.setText(dlgLoginUser.getText().trim());
+                }
+                cl.show(formContainer, "REGISTER");
+                statusMsg.setText(" ");
+                tabRow.repaint();
+            });
+
             submitLoginBtn.addActionListener(e -> {
                 String u = dlgLoginUser.getText().trim();
-                String p = new String(dlgLoginPass.getPassword()).trim();
+                String p = new String(dlgLoginPass.getPassword());
                 if (u.isEmpty() || p.isEmpty()) {
                     statusMsg.setText("Username and password are required.");
                     statusMsg.setForeground(CANDY_RED);
                     return;
                 }
+                submitLoginBtn.setEnabled(false);
+                submitLoginBtn.setText("CONNECTING...");
                 statusMsg.setText("Connecting to server...");
                 statusMsg.setForeground(CANDY_CYAN);
                 authReturnScreen = MAIN_MENU;
                 connectSocketAsync(lastHost, lastPort, () -> {
                     client.send("LOGIN", u, p);
                 }, err -> {
+                    resetAuthButtons();
                     statusMsg.setText("Server offline at " + lastHost + ":" + lastPort);
                     statusMsg.setForeground(CANDY_RED);
                 });
             });
+            dlgLoginUser.addActionListener(e -> submitLoginBtn.doClick());
+            dlgLoginPass.addActionListener(e -> submitLoginBtn.doClick());
 
             submitRegBtn.addActionListener(e -> {
                 String u = dlgRegUser.getText().trim();
-                String p = new String(dlgRegPass.getPassword()).trim();
-                if (u.length() < 3 || u.length() > 20 || !u.matches("^[A-Za-z0-9_]+$")) {
-                    statusMsg.setText("Username must be 3-20 letters/digits/underscore.");
+                String p = new String(dlgRegPass.getPassword());
+                String c = new String(dlgRegConfirm.getPassword());
+                if (!server.authentication.AuthManager.isValidUsername(u)) {
+                    statusMsg.setText("Username must be 3-20 letters, digits, or _.");
                     statusMsg.setForeground(CANDY_RED);
                     return;
                 }
-                if (p.length() < 3) {
-                    statusMsg.setText("Password must be at least 3 characters.");
+                if (p.length() < 4) {
+                    statusMsg.setText("Password must be at least 4 characters.");
                     statusMsg.setForeground(CANDY_RED);
                     return;
                 }
+                if (p.contains("|")) {
+                    statusMsg.setText("Password cannot contain '|'.");
+                    statusMsg.setForeground(CANDY_RED);
+                    return;
+                }
+                if (!p.equals(c)) {
+                    statusMsg.setText("Passwords do not match.");
+                    statusMsg.setForeground(CANDY_RED);
+                    return;
+                }
+                submitRegBtn.setEnabled(false);
+                submitRegBtn.setText("CREATING ID...");
                 statusMsg.setText("Creating ID...");
                 statusMsg.setForeground(CANDY_CYAN);
                 authReturnScreen = MAIN_MENU;
@@ -5289,10 +5963,16 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                     pendingGuestPassword = p;
                     client.send("REGISTER", u, p);
                 }, err -> {
+                    resetAuthButtons();
+                    pendingGuestUsername = null;
+                    pendingGuestPassword = null;
                     statusMsg.setText("Server offline at " + lastHost + ":" + lastPort);
                     statusMsg.setForeground(CANDY_RED);
                 });
             });
+            dlgRegUser.addActionListener(e -> submitRegBtn.doClick());
+            dlgRegPass.addActionListener(e -> submitRegBtn.doClick());
+            dlgRegConfirm.addActionListener(e -> submitRegBtn.doClick());
         }
 
         dialog.addWindowListener(new WindowAdapter() {
@@ -5300,6 +5980,8 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             public void windowClosed(WindowEvent e) {
                 activeIdDialog = null;
                 activeIdStatusLabel = null;
+                activeAuthResetUi = null;
+                activeProfileStatsLabel = null;
             }
         });
 
@@ -5501,8 +6183,9 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
     private void updateSettingsStatus() {
         if (client != null && client.isConnected()) {
-            settingsServerLabel.setText("🔌 Server: Connected (" + lastHost + ":" + lastPort + ")");
-            connectStatusBadge.setText("● Connected (" + lastHost + ":" + lastPort + ")");
+            String tlsSuffix = client.isEncrypted() ? " • 🔒 TLS" : "";
+            settingsServerLabel.setText("🔌 Server: Connected (" + lastHost + ":" + lastPort + ")" + tlsSuffix);
+            connectStatusBadge.setText("● Connected (" + lastHost + ":" + lastPort + ")" + tlsSuffix);
             connectStatusBadge.setForeground(CANDY_GREEN);
         } else {
             settingsServerLabel.setText("🔌 Server: Disconnected");
@@ -5519,7 +6202,8 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         roomPlayerIdLabel.setText("👤 You: " + effectiveId);
 
         boolean connected = (client != null && client.isConnected());
-        lobbyConnectionLabel.setText(connected ? "● Connected (" + lastHost + ":" + lastPort + ")" : "● Disconnected");
+        String tlsSuffix = (connected && client.isEncrypted()) ? " • 🔒 TLS" : "";
+        lobbyConnectionLabel.setText(connected ? "● Connected (" + lastHost + ":" + lastPort + ")" + tlsSuffix : "● Disconnected");
         lobbyConnectionLabel.setForeground(connected ? CANDY_GREEN : MUTED);
     }
 
@@ -5686,42 +6370,28 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
         ChineseCheckersCardPanel card = new ChineseCheckersCardPanel();
         card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.setPreferredSize(new Dimension(410, 560));
-        card.setMaximumSize(new Dimension(430, 570));
-        card.setBorder(BorderFactory.createEmptyBorder(24, 36, 24, 36));
+        card.setPreferredSize(new Dimension(430, 480));
+        card.setMaximumSize(new Dimension(450, 500));
+        card.setBorder(BorderFactory.createEmptyBorder(24, 36, 22, 36));
 
-        // 1. Star Logo
-        StarLogoPanel logo = new StarLogoPanel(54);
-        logo.setAlignmentX(Component.CENTER_ALIGNMENT);
-        card.add(logo);
-
-        card.add(Box.createVerticalStrut(6));
-
-        // 2. Title & Subtitle
-        JLabel title = new JLabel("CHINESE CHECKERS");
-        title.setFont(new Font("SansSerif", Font.BOLD, 22));
+        // 1. Title & Subtitle
+        JLabel title = new JLabel("PLAYER LOGIN");
+        title.setFont(new Font("SansSerif", Font.BOLD, 24));
         title.setForeground(CANDY_PURPLE);
         title.setAlignmentX(Component.CENTER_ALIGNMENT);
         card.add(title);
 
-        card.add(Box.createVerticalStrut(2));
+        card.add(Box.createVerticalStrut(4));
 
-        JLabel sub = new JLabel("PLAYER LOGIN");
-        sub.setFont(new Font("SansSerif", Font.BOLD, 13));
-        sub.setForeground(CANDY_PINK);
+        JLabel sub = new JLabel("Sign in with your Player ID to play online");
+        sub.setFont(BODY_FONT);
+        sub.setForeground(MUTED);
         sub.setAlignmentX(Component.CENTER_ALIGNMENT);
         card.add(sub);
 
-        card.add(Box.createVerticalStrut(6));
+        card.add(Box.createVerticalStrut(12));
 
-        // 3. Decorative Marbles Row
-        DecorativeMarblesBar marblesBar = new DecorativeMarblesBar();
-        marblesBar.setAlignmentX(Component.CENTER_ALIGNMENT);
-        card.add(marblesBar);
-
-        card.add(Box.createVerticalStrut(8));
-
-        // 4. Error Label
+        // 2. Error / Status Label
         loginErrorLabel.setFont(new Font("SansSerif", Font.BOLD, 12));
         loginErrorLabel.setForeground(CANDY_RED);
         loginErrorLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -5729,21 +6399,29 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
         card.add(Box.createVerticalStrut(8));
 
-        // 5. Username field with icon
+        // Pre-fill last used verified username if field is empty
+        String savedUsername = loadLastUsername();
+        if (!savedUsername.isEmpty() && loginUserField.getText().trim().isEmpty()) {
+            loginUserField.setText(savedUsername);
+        }
+
+        // 3. Username field with caption
+        card.add(createFieldLabelRow("Username (3-20: A-Z, 0-9, _)", 340));
         ThemedInputField userInput = new ThemedInputField("👤", loginUserField);
         userInput.setAlignmentX(Component.CENTER_ALIGNMENT);
         card.add(userInput);
 
         card.add(Box.createVerticalStrut(10));
 
-        // 6. Password field with icon
+        // 4. Password field with caption
+        card.add(createFieldLabelRow("Password (min 4 characters)", 340));
         ThemedInputField passInput = new ThemedInputField("🔒", loginPassField);
         passInput.setAlignmentX(Component.CENTER_ALIGNMENT);
         card.add(passInput);
 
         card.add(Box.createVerticalStrut(6));
 
-        // 7. Show password checkbox
+        // 5. Show password checkbox
         JPanel checkRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
         checkRow.setOpaque(false);
         checkRow.setMaximumSize(new Dimension(340, 24));
@@ -5763,25 +6441,27 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
         card.add(Box.createVerticalStrut(16));
 
-        // 8. LOG IN BUTTON
-        JButton loginButton = createGameButton("👤   LOG IN", CANDY_PURPLE, PURPLE_HOVER, 330, 46);
+        // 6. LOG IN BUTTON
+        JButton loginButton = createGameButton("👤   LOG IN", CANDY_PURPLE, PURPLE_HOVER, 330, 44);
         loginButton.setFont(BUTTON_FONT);
         loginButton.setAlignmentX(Component.CENTER_ALIGNMENT);
         loginButton.addActionListener(e -> onLoginClicked());
         loginPassField.addActionListener(e -> onLoginClicked());
         loginUserField.addActionListener(e -> onLoginClicked());
+        loginPanelSubmitBtn = loginButton;
         card.add(loginButton);
 
         card.add(Box.createVerticalStrut(10));
 
-        // 9. CREATE ACCOUNT BUTTON
-        JButton registerButton = createGameButton("📝   CREATE NEW ACCOUNT", CANDY_PINK, PINK_HOVER, 330, 44);
+        // 7. CREATE ACCOUNT BUTTON
+        JButton registerButton = createGameButton("📝   CREATE NEW ACCOUNT", CANDY_PINK, PINK_HOVER, 330, 42);
         registerButton.setFont(new Font("SansSerif", Font.BOLD, 14));
         registerButton.setAlignmentX(Component.CENTER_ALIGNMENT);
         registerButton.addActionListener(e -> {
             regUserField.setText(loginUserField.getText().trim());
             regPassField.setText(new String(loginPassField.getPassword()));
             regConfirmPassField.setText("");
+            regErrorLabel.setForeground(CANDY_RED);
             regErrorLabel.setText(" ");
             cardLayout.show(cards, REGISTER);
         });
@@ -5789,8 +6469,8 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
         card.add(Box.createVerticalStrut(10));
 
-        // 10. MAIN MENU BUTTON
-        JButton menuBtn = createGameButton("🏠   MAIN MENU", CANDY_CYAN, CYAN_HOVER, 330, 42);
+        // 8. MAIN MENU BUTTON
+        JButton menuBtn = createGameButton("🏠   MAIN MENU", CANDY_CYAN, CYAN_HOVER, 330, 40);
         menuBtn.setFont(new Font("SansSerif", Font.BOLD, 14));
         menuBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
         menuBtn.addActionListener(e -> cardLayout.show(cards, MAIN_MENU));
@@ -5821,42 +6501,28 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
         ChineseCheckersCardPanel card = new ChineseCheckersCardPanel();
         card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.setPreferredSize(new Dimension(410, 610));
-        card.setMaximumSize(new Dimension(430, 620));
-        card.setBorder(BorderFactory.createEmptyBorder(22, 36, 22, 36));
+        card.setPreferredSize(new Dimension(430, 615));
+        card.setMaximumSize(new Dimension(450, 635));
+        card.setBorder(BorderFactory.createEmptyBorder(20, 36, 20, 36));
 
-        // 1. Star Logo
-        StarLogoPanel logo = new StarLogoPanel(50);
-        logo.setAlignmentX(Component.CENTER_ALIGNMENT);
-        card.add(logo);
-
-        card.add(Box.createVerticalStrut(4));
-
-        // 2. Title & Subtitle
-        JLabel title = new JLabel("CHINESE CHECKERS");
-        title.setFont(new Font("SansSerif", Font.BOLD, 22));
+        // 1. Title & Subtitle
+        JLabel title = new JLabel("CREATE ACCOUNT");
+        title.setFont(new Font("SansSerif", Font.BOLD, 24));
         title.setForeground(CANDY_PURPLE);
         title.setAlignmentX(Component.CENTER_ALIGNMENT);
         card.add(title);
 
-        card.add(Box.createVerticalStrut(2));
+        card.add(Box.createVerticalStrut(4));
 
-        JLabel sub = new JLabel("CREATE NEW ACCOUNT");
-        sub.setFont(new Font("SansSerif", Font.BOLD, 13));
-        sub.setForeground(CANDY_PINK);
+        JLabel sub = new JLabel("Choose a Player ID, password & Avatar DP");
+        sub.setFont(BODY_FONT);
+        sub.setForeground(MUTED);
         sub.setAlignmentX(Component.CENTER_ALIGNMENT);
         card.add(sub);
 
-        card.add(Box.createVerticalStrut(6));
+        card.add(Box.createVerticalStrut(10));
 
-        // 3. Decorative Marbles Row
-        DecorativeMarblesBar marblesBar = new DecorativeMarblesBar();
-        marblesBar.setAlignmentX(Component.CENTER_ALIGNMENT);
-        card.add(marblesBar);
-
-        card.add(Box.createVerticalStrut(6));
-
-        // 4. Error Label
+        // 2. Error / Status Label
         regErrorLabel.setFont(new Font("SansSerif", Font.BOLD, 12));
         regErrorLabel.setForeground(CANDY_RED);
         regErrorLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -5864,28 +6530,31 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
         card.add(Box.createVerticalStrut(6));
 
-        // 5. Username input with icon
+        // 3. Username input with caption
+        card.add(createFieldLabelRow("Username (3-20: A-Z, 0-9, _)", 340));
         ThemedInputField userInput = new ThemedInputField("👤", regUserField);
         userInput.setAlignmentX(Component.CENTER_ALIGNMENT);
         card.add(userInput);
 
         card.add(Box.createVerticalStrut(8));
 
-        // 6. Password input with icon
+        // 4. Password input with caption
+        card.add(createFieldLabelRow("Password (min 4 chars, no '|')", 340));
         ThemedInputField passInput = new ThemedInputField("🔒", regPassField);
         passInput.setAlignmentX(Component.CENTER_ALIGNMENT);
         card.add(passInput);
 
         card.add(Box.createVerticalStrut(8));
 
-        // 7. Confirm Password input with icon
+        // 5. Confirm Password input with caption
+        card.add(createFieldLabelRow("Confirm Password", 340));
         ThemedInputField confirmInput = new ThemedInputField("🔒", regConfirmPassField);
         confirmInput.setAlignmentX(Component.CENTER_ALIGNMENT);
         card.add(confirmInput);
 
         card.add(Box.createVerticalStrut(4));
 
-        // 8. Show password checkbox
+        // 6. Show password checkbox
         JPanel checkRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
         checkRow.setOpaque(false);
         checkRow.setMaximumSize(new Dimension(340, 24));
@@ -5904,22 +6573,28 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         checkRow.add(showPass);
         card.add(checkRow);
 
-        card.add(Box.createVerticalStrut(14));
+        card.add(Box.createVerticalStrut(4));
 
-        // 9. REGISTER BUTTON
-        JButton registerButton = createGameButton("📝   REGISTER ACCOUNT", CANDY_PINK, PINK_HOVER, 330, 46);
+        // 7. Inline Boy/Lady Avatar DP selector
+        card.add(createInlineAvatarSelectorRow(340));
+
+        card.add(Box.createVerticalStrut(12));
+
+        // 8. REGISTER BUTTON
+        JButton registerButton = createGameButton("📝   REGISTER ACCOUNT", CANDY_GREEN, GREEN_HOVER, 330, 44);
         registerButton.setFont(BUTTON_FONT);
         registerButton.setAlignmentX(Component.CENTER_ALIGNMENT);
         registerButton.addActionListener(e -> onRegisterClicked());
         regUserField.addActionListener(e -> onRegisterClicked());
         regPassField.addActionListener(e -> onRegisterClicked());
         regConfirmPassField.addActionListener(e -> onRegisterClicked());
+        regPanelSubmitBtn = registerButton;
         card.add(registerButton);
 
         card.add(Box.createVerticalStrut(10));
 
-        // 10. BACK TO LOGIN BUTTON
-        JButton backBtn = createGameButton("←   BACK TO LOGIN", CANDY_PURPLE, PURPLE_HOVER, 330, 42);
+        // 9. BACK TO LOGIN BUTTON
+        JButton backBtn = createGameButton("←   BACK TO LOGIN", CANDY_PURPLE, PURPLE_HOVER, 330, 40);
         backBtn.setFont(new Font("SansSerif", Font.BOLD, 14));
         backBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
         backBtn.addActionListener(e -> cardLayout.show(cards, LOGIN));
@@ -5927,8 +6602,8 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
         card.add(Box.createVerticalStrut(10));
 
-        // 11. MAIN MENU BUTTON
-        JButton menuBtn = createGameButton("🏠   MAIN MENU", CANDY_CYAN, CYAN_HOVER, 330, 40);
+        // 10. MAIN MENU BUTTON
+        JButton menuBtn = createGameButton("🏠   MAIN MENU", CANDY_CYAN, CYAN_HOVER, 330, 38);
         menuBtn.setFont(new Font("SansSerif", Font.BOLD, 14));
         menuBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
         menuBtn.addActionListener(e -> cardLayout.show(cards, MAIN_MENU));
@@ -5970,16 +6645,16 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
         ChineseCheckersCardPanel card = new ChineseCheckersCardPanel();
         card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.setPreferredSize(new Dimension(460, 480));
-        card.setMaximumSize(new Dimension(480, 500));
-        card.setBorder(BorderFactory.createEmptyBorder(28, 36, 28, 36));
+        card.setPreferredSize(new Dimension(460, 535));
+        card.setMaximumSize(new Dimension(480, 555));
+        card.setBorder(BorderFactory.createEmptyBorder(22, 36, 22, 36));
 
         // 1. Star Logo
-        StarLogoPanel logo = new StarLogoPanel(54);
+        StarLogoPanel logo = new StarLogoPanel(50);
         logo.setAlignmentX(Component.CENTER_ALIGNMENT);
         card.add(logo);
 
-        card.add(Box.createVerticalStrut(8));
+        card.add(Box.createVerticalStrut(6));
 
         // 2. Title & Subtitle
         JLabel title = new JLabel("CHINESE CHECKERS");
@@ -5996,7 +6671,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         sub.setAlignmentX(Component.CENTER_ALIGNMENT);
         card.add(sub);
 
-        card.add(Box.createVerticalStrut(14));
+        card.add(Box.createVerticalStrut(12));
 
         // 3. Connection Badge
         JPanel idBadge = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 4));
@@ -6005,7 +6680,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                 BorderFactory.createLineBorder(new Color(215, 205, 245), 1, true),
                 BorderFactory.createEmptyBorder(4, 16, 4, 16)
         ));
-        idBadge.setMaximumSize(new Dimension(380, 38));
+        idBadge.setMaximumSize(new Dimension(380, 36));
         idBadge.setAlignmentX(Component.CENTER_ALIGNMENT);
 
         lobbyConnectionLabel.setFont(new Font("SansSerif", Font.BOLD, 12));
@@ -6013,20 +6688,20 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         idBadge.add(lobbyConnectionLabel);
         card.add(idBadge);
 
-        card.add(Box.createVerticalStrut(24));
+        card.add(Box.createVerticalStrut(16));
 
         // 5. BUTTON 1: CREATE ROOM
-        JButton createBtn = createGameButton("🏠   CREATE ROOM", CANDY_PURPLE, PURPLE_HOVER, 340, 52);
+        JButton createBtn = createGameButton("🏠   CREATE ROOM", CANDY_PURPLE, PURPLE_HOVER, 340, 46);
         createBtn.setFont(new Font("SansSerif", Font.BOLD, 15));
         createBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
         createBtn.setToolTipText("Host a new game and get a Room Code to invite friends");
         createBtn.addActionListener(e -> cardLayout.show(cards, CREATE_ROOM));
         card.add(createBtn);
 
-        card.add(Box.createVerticalStrut(14));
+        card.add(Box.createVerticalStrut(12));
 
         // 6. BUTTON 2: JOIN ROOM
-        JButton joinBtn = createGameButton("🔑   JOIN ROOM", CANDY_ORANGE, ORANGE_HOVER, 340, 52);
+        JButton joinBtn = createGameButton("🔑   JOIN ROOM", CANDY_ORANGE, ORANGE_HOVER, 340, 46);
         joinBtn.setFont(new Font("SansSerif", Font.BOLD, 15));
         joinBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
         joinBtn.setToolTipText("Enter a Room Code or browse open matches to join");
@@ -6036,10 +6711,20 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         });
         card.add(joinBtn);
 
-        card.add(Box.createVerticalStrut(14));
+        card.add(Box.createVerticalStrut(12));
 
-        // 7. BUTTON 3: MAIN MENU
-        JButton menuBtn = createGameButton("←   MAIN MENU", CANDY_CYAN, CYAN_HOVER, 340, 48);
+        // 7. BUTTON 3: LEADERBOARD
+        JButton leaderboardBtn = createGameButton("🏆   LEADERBOARD", CANDY_YELLOW, YELLOW_HOVER, 340, 44);
+        leaderboardBtn.setFont(new Font("SansSerif", Font.BOLD, 14));
+        leaderboardBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
+        leaderboardBtn.setToolTipText("View Top Ranked Players & Match Stats");
+        leaderboardBtn.addActionListener(e -> showLeaderboardDialog());
+        card.add(leaderboardBtn);
+
+        card.add(Box.createVerticalStrut(12));
+
+        // 8. BUTTON 4: MAIN MENU
+        JButton menuBtn = createGameButton("←   MAIN MENU", CANDY_CYAN, CYAN_HOVER, 340, 44);
         menuBtn.setFont(new Font("SansSerif", Font.BOLD, 14));
         menuBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
         menuBtn.addActionListener(e -> {
@@ -6665,18 +7350,22 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             playerSlots[i].setOpaque(false);
         }
 
-        // 1. NORTH: Top Header Bar styled with porcelain card panel
+        // 1. NORTH: Top Header Bar styled with Natural Water card panel
         JPanel topBar = new JPanel(new BorderLayout());
         topBar.setOpaque(false);
-        topBar.setBorder(BorderFactory.createEmptyBorder(4, 12, 4, 12));
+        topBar.setBorder(BorderFactory.createEmptyBorder(2, 12, 4, 12));
 
         ChineseCheckersCardPanel topPill = new ChineseCheckersCardPanel();
         topPill.setLayout(new BorderLayout());
-        topPill.setBorder(BorderFactory.createEmptyBorder(6, 16, 6, 16));
+        topPill.setBorder(BorderFactory.createEmptyBorder(7, 16, 7, 16));
 
+        JPanel topLeftInfo = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        topLeftInfo.setOpaque(false);
+        topLeftInfo.add(new UserAvatarIcon(myUsername, 26));
         hudBadgeLabel.setFont(new Font("SansSerif", Font.BOLD, 13));
         hudBadgeLabel.setForeground(CANDY_PURPLE);
-        topPill.add(hudBadgeLabel, BorderLayout.WEST);
+        topLeftInfo.add(hudBadgeLabel);
+        topPill.add(topLeftInfo, BorderLayout.WEST);
 
         gameTimeLabel.setFont(new Font("SansSerif", Font.BOLD, 13));
         gameTimeLabel.setForeground(TEXT);
@@ -6685,7 +7374,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         topBar.add(topPill, BorderLayout.CENTER);
         root.add(topBar, BorderLayout.NORTH);
 
-        // 2. WEST: Player List column with Candy World Card Panel (~225px)
+        // 2. WEST: Player List column (~225px)
         ChineseCheckersCardPanel westPanel = new ChineseCheckersCardPanel();
         westPanel.setLayout(new BorderLayout(0, 8));
         westPanel.setPreferredSize(new Dimension(225, 540));
@@ -6700,7 +7389,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         playersTitle.setForeground(CANDY_PURPLE);
         playersTitle.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        JLabel playersSubtitle = new JLabel("In-Game Contestants");
+        JLabel playersSubtitle = new JLabel("In-Game Contestants & Goal Progress");
         playersSubtitle.setFont(new Font("SansSerif", Font.PLAIN, 10));
         playersSubtitle.setForeground(MUTED);
         playersSubtitle.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -6723,12 +7412,20 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         westPanel.add(playerScroll, BorderLayout.CENTER);
         root.add(westPanel, BorderLayout.WEST);
 
-        // 3. CENTER: BoardPanel (Unobstructed central focus on porcelain white & warm candy cream)
-        boardPanel.setBackground(new Color(0xFAF8F5));
-        boardPanel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(0xE8D5E5), 2),
-                BorderFactory.createEmptyBorder(4, 4, 4, 4)
-        ));
+        // 3. CENTER: BoardPanel (Seamless over Natural Water background)
+        boardPanel.setOpaque(false);
+        boardPanel.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
+        boardPanel.setSoundListener(new BoardPanel.BoardSoundListener() {
+            @Override
+            public void onMarbleSelected() {
+                SoundEngine.playSelect();
+            }
+
+            @Override
+            public void onInvalidClick() {
+                SoundEngine.playInvalid();
+            }
+        });
         boardPanel.setMoveListener((fromRow, fromCol, toRow, toCol) -> {
             if (!isGameActive) return;
 
@@ -6744,7 +7441,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         });
         root.add(boardPanel, BorderLayout.CENTER);
 
-        // 4. EAST: Turn Info + Match Stats + Quick Emotes with Candy World Card Panels (~225px)
+        // 4. EAST: Turn Info + Match Stats + Quick Reactions (~225px)
         JPanel eastPanel = new JPanel();
         eastPanel.setOpaque(false);
         eastPanel.setLayout(new BoxLayout(eastPanel, BoxLayout.Y_AXIS));
@@ -6755,23 +7452,20 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         ChineseCheckersCardPanel turnCard = new ChineseCheckersCardPanel();
         turnCard.setLayout(new BoxLayout(turnCard, BoxLayout.Y_AXIS));
         turnCard.setBorder(BorderFactory.createEmptyBorder(12, 10, 12, 10));
-        turnCard.setMaximumSize(new Dimension(220, 175));
-        turnCard.setPreferredSize(new Dimension(220, 170));
+        turnCard.setMaximumSize(new Dimension(220, 172));
+        turnCard.setPreferredSize(new Dimension(220, 168));
         turnCard.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        JLabel turnHeader = new JLabel("⏱️ ACTIVE TURN");
+        JLabel turnHeader = new JLabel("⏱  ACTIVE TURN");
         turnHeader.setFont(new Font("SansSerif", Font.BOLD, 11));
         turnHeader.setForeground(CANDY_PURPLE);
         turnHeader.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        eastTurnBadgeLabel.setOpaque(true);
+        eastTurnBadgeLabel.setOpaque(false);
         eastTurnBadgeLabel.setFont(new Font("SansSerif", Font.BOLD, 11));
-        eastTurnBadgeLabel.setBackground(CANDY_YELLOW);
-        eastTurnBadgeLabel.setForeground(new Color(0x7A4B00));
-        eastTurnBadgeLabel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(0xE8D5E5), 1),
-                BorderFactory.createEmptyBorder(3, 10, 3, 10)
-        ));
+        eastTurnBadgeLabel.setBackground(CANDY_GREEN);
+        eastTurnBadgeLabel.setForeground(Color.WHITE);
+        eastTurnBadgeLabel.setBorder(BorderFactory.createEmptyBorder(4, 14, 4, 14));
         eastTurnBadgeLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
 
         eastTurnPlayerLabel.setFont(new Font("SansSerif", Font.BOLD, 15));
@@ -6788,11 +7482,11 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         timerNote.setAlignmentX(Component.CENTER_ALIGNMENT);
 
         turnCard.add(turnHeader);
-        turnCard.add(Box.createVerticalStrut(4));
+        turnCard.add(Box.createVerticalStrut(6));
         turnCard.add(eastTurnBadgeLabel);
-        turnCard.add(Box.createVerticalStrut(4));
+        turnCard.add(Box.createVerticalStrut(5));
         turnCard.add(eastTurnPlayerLabel);
-        turnCard.add(Box.createVerticalStrut(4));
+        turnCard.add(Box.createVerticalStrut(3));
         turnCard.add(eastTurnTimerLabel);
         turnCard.add(Box.createVerticalStrut(2));
         turnCard.add(timerNote);
@@ -6804,11 +7498,11 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         ChineseCheckersCardPanel statsCard = new ChineseCheckersCardPanel();
         statsCard.setLayout(new BoxLayout(statsCard, BoxLayout.Y_AXIS));
         statsCard.setBorder(BorderFactory.createEmptyBorder(12, 10, 12, 10));
-        statsCard.setMaximumSize(new Dimension(220, 145));
-        statsCard.setPreferredSize(new Dimension(220, 140));
+        statsCard.setMaximumSize(new Dimension(220, 134));
+        statsCard.setPreferredSize(new Dimension(220, 130));
         statsCard.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        JLabel statsHeader = new JLabel("📊 MATCH STATS");
+        JLabel statsHeader = new JLabel("📊  MATCH STATS");
         statsHeader.setFont(new Font("SansSerif", Font.BOLD, 11));
         statsHeader.setForeground(CANDY_PURPLE);
         statsHeader.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -6836,22 +7530,24 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         eastPanel.add(statsCard);
         eastPanel.add(Box.createVerticalStrut(8));
 
-        // Quick Emotes & Chat Card
+        // Quick Reactions & Chat Card
         ChineseCheckersCardPanel chatCard = new ChineseCheckersCardPanel();
         chatCard.setLayout(new BoxLayout(chatCard, BoxLayout.Y_AXIS));
-        chatCard.setBorder(BorderFactory.createEmptyBorder(12, 8, 12, 8));
-        chatCard.setMaximumSize(new Dimension(220, 140));
-        chatCard.setPreferredSize(new Dimension(220, 135));
+        chatCard.setBorder(BorderFactory.createEmptyBorder(11, 8, 12, 8));
+        chatCard.setMaximumSize(new Dimension(220, 158));
+        chatCard.setPreferredSize(new Dimension(220, 154));
         chatCard.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        JLabel chatHeader = new JLabel("💬 QUICK EMOTES");
+        JLabel chatHeader = new JLabel("💬  QUICK REACTIONS");
         chatHeader.setFont(new Font("SansSerif", Font.BOLD, 11));
         chatHeader.setForeground(CANDY_PURPLE);
         chatHeader.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        JPanel emotesRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 3, 2));
+        JPanel emotesRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 4, 4));
         emotesRow.setOpaque(false);
-        String[] emotes = {"👏", "🔥", "🎉", "🤔", "👋"};
+        emotesRow.setPreferredSize(new Dimension(200, 62));
+        emotesRow.setMaximumSize(new Dimension(204, 66));
+        String[] emotes = {"GG!", "Nice!", "Wow!", "Hmm", "Hi!"};
         for (String em : emotes) {
             JButton emBtn = new JButton(em) {
                 @Override
@@ -6859,22 +7555,22 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                     Graphics2D g2 = (Graphics2D) g.create();
                     g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                     if (getModel().isPressed()) {
-                        g2.setColor(new Color(0xEADCE7));
+                        g2.setColor(new Color(0xBA, 0xE6, 0xFD));
                     } else if (getModel().isRollover()) {
-                        g2.setColor(new Color(0xF4EDF4));
+                        g2.setColor(new Color(0xE0, 0xF2, 0xFE));
                     } else {
-                        g2.setColor(new Color(0xFFFFFF));
+                        g2.setColor(Color.WHITE);
                     }
-                    g2.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 10, 10);
-                    g2.setColor(new Color(0xE8D5E5));
-                    g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 10, 10);
+                    g2.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1, getHeight(), getHeight());
+                    g2.setColor(new Color(0x7D, 0xD3, 0xFC));
+                    g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, getHeight(), getHeight());
                     g2.dispose();
                     super.paintComponent(g);
                 }
             };
-            emBtn.setPreferredSize(new Dimension(32, 28));
-            emBtn.setFont(new Font("Segoe UI Emoji", Font.PLAIN, 14));
-            emBtn.setMargin(new Insets(1, 1, 1, 1));
+            emBtn.setFont(new Font("SansSerif", Font.BOLD, 11));
+            emBtn.setForeground(TEXT);
+            emBtn.setBorder(BorderFactory.createEmptyBorder(4, 10, 4, 10));
             emBtn.setFocusPainted(false);
             emBtn.setContentAreaFilled(false);
             emBtn.setBorderPainted(false);
@@ -6892,7 +7588,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         chatCard.add(chatHeader);
         chatCard.add(Box.createVerticalStrut(4));
         chatCard.add(emotesRow);
-        chatCard.add(Box.createVerticalStrut(6));
+        chatCard.add(Box.createVerticalStrut(4));
         chatCard.add(openChatBtn);
 
         eastPanel.add(chatCard);
@@ -7056,10 +7752,16 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
         if (user.isEmpty() || pass.isEmpty()) {
             setStatus("Please enter username and password.");
+            loginErrorLabel.setForeground(CANDY_RED);
             loginErrorLabel.setText("Please enter username and password.");
             return;
         }
 
+        if (loginPanelSubmitBtn != null) {
+            loginPanelSubmitBtn.setEnabled(false);
+            loginPanelSubmitBtn.setText("CONNECTING...");
+        }
+        loginErrorLabel.setForeground(CANDY_CYAN);
         loginErrorLabel.setText("Logging in...");
         connectStatusBadge.setText("● Connecting & Logging in...");
         connectStatusBadge.setForeground(CANDY_ORANGE);
@@ -7069,8 +7771,10 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             connectStatusBadge.setForeground(CANDY_GREEN);
             client.send("LOGIN", user, pass);
         }, error -> {
+            resetAuthButtons();
             connectStatusBadge.setText("● Connection Failed: " + error);
             connectStatusBadge.setForeground(CANDY_RED);
+            loginErrorLabel.setForeground(CANDY_RED);
             loginErrorLabel.setText("Server connection failed: " + error);
             setStatus("Could not connect: " + error);
         });
@@ -7089,6 +7793,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         String pass = new String(regPassField.getPassword());
         String confirm = new String(regConfirmPassField.getPassword());
 
+        regErrorLabel.setForeground(CANDY_RED);
         if (user.isEmpty()) {
             regErrorLabel.setText("Username cannot be empty.");
             return;
@@ -7114,10 +7819,17 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             return;
         }
 
+        if (regPanelSubmitBtn != null) {
+            regPanelSubmitBtn.setEnabled(false);
+            regPanelSubmitBtn.setText("CONNECTING...");
+        }
+        regErrorLabel.setForeground(CANDY_CYAN);
         regErrorLabel.setText("Connecting & Registering...");
         connectSocketAsync(lastHost, lastPort, () -> {
             client.send("REGISTER", user, pass);
         }, error -> {
+            resetAuthButtons();
+            regErrorLabel.setForeground(CANDY_RED);
             regErrorLabel.setText("Server connection failed: " + error);
             setStatus("Could not connect: " + error);
         });
@@ -7232,26 +7944,40 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                 break;
 
             case "REGISTER_SUCCESS":
+                resetAuthButtons();
                 if (pendingGuestUsername != null) {
                     client.send("LOGIN", pendingGuestUsername, pendingGuestPassword);
                 } else {
                     setStatus("Registered successfully! You can now log in.");
                     regErrorLabel.setText(" ");
-                    if (activeIdStatusLabel != null) {
-                        activeIdStatusLabel.setText("Registered! Logging in...");
-                        activeIdStatusLabel.setForeground(CANDY_GREEN);
-                    }
-                    loginUserField.setText(regUserField.getText().trim());
+                    String createdUser = regUserField.getText().trim();
+                    regPassField.setText("");
+                    regConfirmPassField.setText("");
+                    loginUserField.setText(createdUser);
                     loginPassField.setText("");
+                    loginErrorLabel.setForeground(CANDY_GREEN);
+                    loginErrorLabel.setText("✓ Account created! You can now log in.");
+                    if (activeIdStatusLabel != null) {
+                        activeIdStatusLabel.setText("✓ Account created! You can now log in.");
+                        activeIdStatusLabel.setForeground(CANDY_GREEN);
+                    } else {
+                        cardLayout.show(cards, LOGIN);
+                    }
                 }
                 break;
 
             case "REGISTER_FAILED":
+                resetAuthButtons();
                 if (pendingGuestUsername != null && pendingGuestUsername.startsWith("Guest_")) {
+                    pendingGuestUsername = null;
+                    pendingGuestPassword = null;
                     autoLoginGuest();
                 } else {
+                    pendingGuestUsername = null;
+                    pendingGuestPassword = null;
                     String regErr = arg(parts, 1);
                     setStatus("Registration failed: " + regErr);
+                    regErrorLabel.setForeground(CANDY_RED);
                     regErrorLabel.setText(regErr.isEmpty() ? "Registration failed. Please try again." : regErr);
                     if (activeIdStatusLabel != null) {
                         activeIdStatusLabel.setText(regErr.isEmpty() ? "Registration failed. Try another ID." : regErr);
@@ -7261,10 +7987,13 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                 break;
 
             case "LOGIN_SUCCESS":
+                resetAuthButtons();
                 sessionId = arg(parts, 1);
                 myUsername = arg(parts, 2);
+                saveLastUsername(myUsername);
                 pendingGuestUsername = null;
                 pendingGuestPassword = null;
+                loginErrorLabel.setForeground(CANDY_RED);
                 loginErrorLabel.setText(" ");
                 updateLobbyHeader();
                 updateSettingsStatus();
@@ -7298,13 +8027,17 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                 break;
 
             case "LOGIN_FAILED":
+                resetAuthButtons();
                 if (pendingGuestUsername != null && pendingGuestUsername.startsWith("Guest_")) {
                     pendingGuestUsername = null;
                     pendingGuestPassword = null;
                     autoLoginGuest();
                 } else {
+                    pendingGuestUsername = null;
+                    pendingGuestPassword = null;
                     String loginErr = arg(parts, 1);
                     setStatus("Login failed: " + loginErr);
+                    loginErrorLabel.setForeground(CANDY_RED);
                     loginErrorLabel.setText(loginErr.isEmpty() ? "Invalid username or password." : loginErr);
                     if (activeIdStatusLabel != null) {
                         activeIdStatusLabel.setText(loginErr.isEmpty() ? "Invalid username or password." : loginErr);
@@ -7315,6 +8048,9 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
             case "LOGOUT_SUCCESS":
                 resetSessionState();
+                onlineMatchWins = 0;
+                onlineMatchGames = 0;
+                refreshStatsUiLabels();
                 updateSettingsStatus();
                 cleanupActiveGame();
                 setStatus("Logged out.");
@@ -7404,7 +8140,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                     updateEastTimerDisplay();
 
                     setStatus("Game started!");
-                    hudBadgeLabel.setText("[MULTIPLAYER ROOM: " + currentRoomId + "]");
+                    hudBadgeLabel.setText("MULTIPLAYER ROOM  •  " + currentRoomId);
                     boardPanel.clearLastMove();
                     boardPanel.setInteractive(true);
                     boardPanel.setPlayers(currentRoomPlayers);
@@ -7445,10 +8181,12 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
             case "TURN_CHANGED":
                 if (!isAiMode && arg(parts, 1).equals(currentRoomId)) {
+                    SoundEngine.playMove();
                     String current = arg(parts, 2);
                     totalMovesInGame++;
                     updateMultiplayerTurnHud(current);
                     boardPanel.updateState(lastBoardState, current);
+                    updatePlayerProgressCounts(lastBoardState);
 
                     // Reset 30s timer on turn change for multiplayer
                     resetAndStartTurnTimer(current);
@@ -7480,7 +8218,35 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                 break;
 
             case "MOVE_FAILED":
+                SoundEngine.playInvalid();
                 setStatus("Move rejected: " + arg(parts, 1));
+                break;
+
+            case "PLAYER_STATS":
+                if (parts.length >= 4) {
+                    String statsUser = arg(parts, 1);
+                    if (statsUser.equals(myUsername)) {
+                        try {
+                            onlineMatchWins = Math.max(0, Integer.parseInt(arg(parts, 2)));
+                            onlineMatchGames = Math.max(onlineMatchWins, Integer.parseInt(arg(parts, 3)));
+                            refreshStatsUiLabels();
+                        } catch (NumberFormatException ignored) {}
+                    }
+                }
+                break;
+
+            case "LEADERBOARD":
+                leaderboardRows.clear();
+                String lbPayload = arg(parts, 1);
+                if (!lbPayload.isEmpty()) {
+                    for (String item : lbPayload.split(";")) {
+                        String[] cols = item.split(",");
+                        if (cols.length >= 3) {
+                            leaderboardRows.add(new String[] {cols[0], cols[1], cols[2]});
+                        }
+                    }
+                }
+                refreshLeaderboardDialogUi();
                 break;
 
             case "END_TURN_FAILED":

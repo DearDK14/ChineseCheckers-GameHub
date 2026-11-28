@@ -3,12 +3,15 @@ package server;
 import server.authentication.AuthManager;
 import server.games.GameManager;
 import server.games.chinesecheckers.Board;
+import server.games.chinesecheckers.BotMoveHelper;
 import server.games.chinesecheckers.ChineseCheckersGame;
 import server.games.chinesecheckers.MoveValidator;
 import server.lobby.LobbyManager;
 import server.rooms.GameRoom;
 import server.rooms.RoomManager;
+import server.stats.StatsManager;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -37,25 +40,49 @@ public class ServerManager {
     private final LobbyManager lobbyManager;
     private final RoomManager roomManager;
     private final GameManager gameManager;
+    private final StatsManager statsManager;
+    private final Map<String, List<String>> activeGameParticipants;
 
     private final ScheduledExecutorService scheduler;
 
     public ServerManager() {
+        this(null, null);
+    }
+
+    public ServerManager(java.nio.file.Path accountsFile) {
+        this(accountsFile, null);
+    }
+
+    public ServerManager(java.nio.file.Path accountsFile, java.nio.file.Path statsFile) {
         clients = new ConcurrentHashMap<>();
         clientSessions = new ConcurrentHashMap<>();
         pendingDisconnectCleanup = new ConcurrentHashMap<>();
         roomTurnTimers = new ConcurrentHashMap<>();
+        activeGameParticipants = new ConcurrentHashMap<>();
 
-        authManager = new AuthManager();
+        authManager = new AuthManager(accountsFile);
         lobbyManager = new LobbyManager();
         roomManager = new RoomManager();
         gameManager = new GameManager();
+        statsManager = new StatsManager(statsFile);
 
         scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
             Thread thread = new Thread(runnable, "disconnect-cleanup");
             thread.setDaemon(true);
             return thread;
         });
+    }
+
+    public void shutdown() {
+        for (ScheduledFuture<?> future : roomTurnTimers.values()) {
+            future.cancel(false);
+        }
+        roomTurnTimers.clear();
+        for (ScheduledFuture<?> future : pendingDisconnectCleanup.values()) {
+            future.cancel(false);
+        }
+        pendingDisconnectCleanup.clear();
+        scheduler.shutdownNow();
     }
 
     public void addClient(ClientHandler client) {
@@ -96,24 +123,32 @@ public class ServerManager {
      * actually left.
      */
     private void scheduleDisconnectCleanup(String sessionId) {
+        if (scheduler.isShutdown()) {
+            performSessionCleanup(sessionId);
+            return;
+        }
+        try {
+            ScheduledFuture<?> future = scheduler.schedule(() -> {
+                pendingDisconnectCleanup.remove(sessionId);
+                performSessionCleanup(sessionId);
+            }, RECONNECT_GRACE_SECONDS, TimeUnit.SECONDS);
 
-        ScheduledFuture<?> future = scheduler.schedule(() -> {
+            pendingDisconnectCleanup.put(sessionId, future);
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            performSessionCleanup(sessionId);
+        }
+    }
 
-            pendingDisconnectCleanup.remove(sessionId);
+    private void performSessionCleanup(String sessionId) {
+        String username = lobbyManager.getUsername(sessionId);
 
-            String username = lobbyManager.getUsername(sessionId);
+        lobbyManager.removePlayer(sessionId);
+        authManager.logout(sessionId);
 
-            lobbyManager.removePlayer(sessionId);
-            authManager.logout(sessionId);
-
-            if (username != null) {
-                removePlayerFromRooms(username);
-                broadcastLobbyUpdate();
-            }
-
-        }, RECONNECT_GRACE_SECONDS, TimeUnit.SECONDS);
-
-        pendingDisconnectCleanup.put(sessionId, future);
+        if (username != null) {
+            removePlayerFromRooms(username);
+            broadcastLobbyUpdate();
+        }
     }
 
     private void handleResume(ClientHandler client, String[] parts) {
@@ -245,6 +280,14 @@ public class ServerManager {
                 handleChat(client, parts);
                 break;
 
+            case "GET_STATS":
+                handleGetStats(client);
+                break;
+
+            case "LEADERBOARD":
+                handleLeaderboard(client);
+                break;
+
             default:
                 client.sendMessage(
                         "ERROR|Unknown command"
@@ -344,6 +387,7 @@ public class ServerManager {
 
         broadcastLobbyUpdate();
         client.sendMessage(buildRoomsListPayload());
+        sendPlayerStats(client, username);
     }
 
     private void handleLogout(
@@ -568,15 +612,18 @@ public class ServerManager {
 
         if (roomManager.getRoom(roomId) == null) {
             cancelTurnTimeout(roomId);
+            activeGameParticipants.remove(roomId);
             gameManager.removeGame(roomId);
         } else if (wasPlaying) {
             cancelTurnTimeout(roomId);
             gameManager.removeGame(roomId);
+            List<String> participants = activeGameParticipants.remove(roomId);
             GameRoom currentRoom = roomManager.getRoom(roomId);
             if (currentRoom != null) {
                 currentRoom.finishGame();
                 List<String> remaining = currentRoom.getPlayers();
                 String winner = (remaining != null && !remaining.isEmpty()) ? remaining.get(0) : "No winner";
+                recordCompletedMatch(participants, remaining, winner);
                 broadcast(
                         "GAME_FINISHED|"
                                 + roomId
@@ -662,6 +709,7 @@ public class ServerManager {
         }
 
         game.startGame();
+        activeGameParticipants.put(roomId, new ArrayList<>(game.getPlayers()));
 
         scheduleTurnTimeout(roomId);
 
@@ -751,6 +799,8 @@ public class ServerManager {
 
         if (game.isFinished()) {
             cancelTurnTimeout(roomId);
+            List<String> participants = activeGameParticipants.remove(roomId);
+            recordCompletedMatch(participants, game.getPlayers(), game.getWinner());
 
             broadcast(
                     "GAME_FINISHED|"
@@ -983,13 +1033,16 @@ public class ServerManager {
 
             if (roomManager.getRoom(roomId) == null) {
                 cancelTurnTimeout(roomId);
+                activeGameParticipants.remove(roomId);
                 gameManager.removeGame(roomId);
             } else if (wasPlaying) {
                 cancelTurnTimeout(roomId);
                 gameManager.removeGame(roomId);
+                List<String> participants = activeGameParticipants.remove(roomId);
                 room.finishGame();
                 List<String> remaining = room.getPlayers();
                 String winner = (remaining != null && !remaining.isEmpty()) ? remaining.get(0) : "No winner";
+                recordCompletedMatch(participants, remaining, winner);
                 broadcast(
                         "GAME_FINISHED|"
                                 + roomId
@@ -1061,6 +1114,47 @@ public class ServerManager {
         }
 
         broadcast("CHAT|" + roomId + "|" + sender + "|" + message);
+    }
+
+    private void handleGetStats(ClientHandler client) {
+        String username = getLoggedInUsername(client);
+        if (username == null) {
+            client.sendMessage("ERROR|Login required");
+            return;
+        }
+        sendPlayerStats(client, username);
+    }
+
+    private void handleLeaderboard(ClientHandler client) {
+        String payload = statsManager.formatLeaderboardPayload(10);
+        client.sendMessage("LEADERBOARD|" + payload);
+    }
+
+    private void sendPlayerStats(ClientHandler client, String username) {
+        if (client == null || username == null) {
+            return;
+        }
+        StatsManager.PlayerStats stats = statsManager.getStats(username);
+        client.sendMessage("PLAYER_STATS|" + username + "|" + stats.wins + "|" + stats.gamesPlayed);
+    }
+
+    private void recordCompletedMatch(List<String> trackedParticipants, List<String> fallbackPlayers, String winner) {
+        List<String> participants = (trackedParticipants != null && !trackedParticipants.isEmpty())
+                ? trackedParticipants
+                : fallbackPlayers;
+        statsManager.recordMatch(participants, winner);
+
+        if (participants != null) {
+            for (String player : participants) {
+                if (StatsManager.isEligibleUser(player)) {
+                    for (ClientHandler c : clients.values()) {
+                        if (player.equals(getLoggedInUsername(c))) {
+                            sendPlayerStats(c, player);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private void broadcastLobbyUpdate() {
@@ -1219,16 +1313,21 @@ public class ServerManager {
 
     private void scheduleTurnTimeout(String roomId) {
         cancelTurnTimeout(roomId);
+        if (scheduler.isShutdown()) {
+            return;
+        }
 
-        ScheduledFuture<?> future = scheduler.schedule(() -> {
-            try {
-                handleTurnTimeout(roomId);
-            } catch (Exception e) {
-                System.err.println("Error handling turn timeout for room " + roomId + ": " + e.getMessage());
-            }
-        }, TURN_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        try {
+            ScheduledFuture<?> future = scheduler.schedule(() -> {
+                try {
+                    handleTurnTimeout(roomId);
+                } catch (Exception e) {
+                    System.err.println("Error handling turn timeout for room " + roomId + ": " + e.getMessage());
+                }
+            }, TURN_TIMEOUT_SECONDS, TimeUnit.SECONDS);
 
-        roomTurnTimers.put(roomId, future);
+            roomTurnTimers.put(roomId, future);
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {}
     }
 
     private void cancelTurnTimeout(String roomId) {
@@ -1239,58 +1338,7 @@ public class ServerManager {
     }
 
     private int[] findValidMoveForPlayer(ChineseCheckersGame game, String player) {
-        if (game == null || player == null) return null;
-        Board board = game.getBoard();
-        MoveValidator validator = game.getMoveValidator();
-        if (board == null || validator == null) return null;
-
-        List<String> players = game.getPlayers();
-        int pIndex = players.indexOf(player);
-        int[] corners = Board.getCornersForPlayerCount(players.size());
-        int startCorner = (corners != null && pIndex >= 0 && pIndex < corners.length) ? corners[pIndex] : 0;
-        int targetCorner = (startCorner + 3) % 6;
-        int[][] targetPositions = Board.getCornerPositions(targetCorner);
-
-        double goalR = 0, goalC = 0;
-        for (int[] p : targetPositions) {
-            goalR += p[0];
-            goalC += p[1];
-        }
-        goalR /= targetPositions.length;
-        goalC /= targetPositions.length;
-
-        int[] bestMove = null;
-        double bestDistReduction = -999999.0;
-
-        for (int r = 0; r < Board.getRows(); r++) {
-            for (int c = 0; c < Board.getCols(); c++) {
-                if (!player.equals(board.getPiece(r, c))) continue;
-
-                // Check hops
-                for (int[] hop : validator.getValidHopDestinations(r, c)) {
-                    double distBefore = Math.hypot(r - goalR, c - goalC);
-                    double distAfter = Math.hypot(hop[0] - goalR, hop[1] - goalC);
-                    double reduction = distBefore - distAfter;
-                    if (reduction > bestDistReduction || bestMove == null) {
-                        bestDistReduction = reduction;
-                        bestMove = new int[]{r, c, hop[0], hop[1]};
-                    }
-                }
-
-                // Check jumps
-                for (int[] jump : validator.getValidJumpDestinations(r, c)) {
-                    double distBefore = Math.hypot(r - goalR, c - goalC);
-                    double distAfter = Math.hypot(jump[0] - goalR, jump[1] - goalC);
-                    double reduction = (distBefore - distAfter) + 0.5; // Slight jump preference
-                    if (reduction > bestDistReduction || bestMove == null) {
-                        bestDistReduction = reduction;
-                        bestMove = new int[]{r, c, jump[0], jump[1]};
-                    }
-                }
-            }
-        }
-
-        return bestMove;
+        return BotMoveHelper.findBestAutoMove(game, player);
     }
 
     private synchronized void handleTurnTimeout(String roomId) {
@@ -1313,6 +1361,8 @@ public class ServerManager {
 
                 if (game.isFinished()) {
                     cancelTurnTimeout(roomId);
+                    List<String> participants = activeGameParticipants.remove(roomId);
+                    recordCompletedMatch(participants, game.getPlayers(), game.getWinner());
                     broadcast("GAME_FINISHED|" + roomId + "|" + game.getWinner() + "|NORMAL");
                     return;
                 }
