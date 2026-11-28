@@ -401,6 +401,22 @@ public class ProtocolIntegrationTest {
         }
     }
 
+    public void testGameServerPortAndDataDirConfigOverrides() {
+        String prevPort = System.getProperty("gamehub.port");
+        String prevDir = System.getProperty("gamehub.dataDir");
+        try {
+            System.setProperty("gamehub.port", "7123");
+            System.setProperty("gamehub.dataDir", "custom_data");
+            assertEquals("configured port property should resolve", 7123, GameServer.resolveConfiguredPort());
+            assertEquals("configured dataDir property should resolve", "custom_data", GameServer.resolveDataDir().toString());
+        } finally {
+            if (prevPort == null) System.clearProperty("gamehub.port");
+            else System.setProperty("gamehub.port", prevPort);
+            if (prevDir == null) System.clearProperty("gamehub.dataDir");
+            else System.setProperty("gamehub.dataDir", prevDir);
+        }
+    }
+
     private String awaitQueuePrefix(BlockingQueue<String> queue, String prefix) throws InterruptedException {
         long deadline = System.currentTimeMillis() + 4000;
         while (System.currentTimeMillis() < deadline) {

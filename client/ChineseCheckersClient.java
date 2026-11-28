@@ -291,8 +291,8 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
     // ---- Reconnect State ----
     private String sessionId;
-    private String lastHost = "localhost";
-    private int lastPort = 6000;
+    private String lastHost = loadSavedServerHost();
+    private int lastPort = loadSavedServerPort();
     private javax.swing.Timer reconnectTimer;
     private int reconnectAttempt;
     private static final int MAX_RECONNECT_ATTEMPTS = 8;
@@ -324,6 +324,8 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
     public ChineseCheckersClient() {
         super("Chinese Checkers");
+        hostField.setText(lastHost);
+        portField.setText(String.valueOf(lastPort));
 
         // Custom window closing handling to confirm exit during active game
         setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
@@ -399,8 +401,54 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
     public static final String AVATAR_LADY = "LADY";
     private static final String PREF_AVATAR_TYPE = "user_avatar_type";
     private static final String PREF_LAST_USERNAME = "last_username";
+    private static final String PREF_SERVER_HOST = "server_host";
+    private static final String PREF_SERVER_PORT = "server_port";
     private static String currentAvatarType = loadSavedAvatarType();
     private static final List<java.lang.ref.WeakReference<JComponent>> avatarComponents = new ArrayList<>();
+
+    private static String loadSavedServerHost() {
+        String prop = System.getProperty("gamehub.defaultHost");
+        String fallback = (prop != null && !prop.isBlank()) ? prop.trim() : "localhost";
+        try {
+            Preferences prefs = Preferences.userNodeForPackage(ChineseCheckersClient.class);
+            String saved = prefs.get(PREF_SERVER_HOST, fallback);
+            return (saved != null && !saved.isBlank()) ? saved.trim() : fallback;
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private static int loadSavedServerPort() {
+        int fallback = 6000;
+        String prop = System.getProperty("gamehub.defaultPort");
+        if (prop != null && !prop.isBlank()) {
+            try {
+                int parsed = Integer.parseInt(prop.trim());
+                if (parsed > 0 && parsed <= 65535) {
+                    fallback = parsed;
+                }
+            } catch (NumberFormatException ignored) {}
+        }
+        try {
+            Preferences prefs = Preferences.userNodeForPackage(ChineseCheckersClient.class);
+            int saved = prefs.getInt(PREF_SERVER_PORT, fallback);
+            return (saved > 0 && saved <= 65535) ? saved : fallback;
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private static void saveServerEndpoint(String host, int port) {
+        if (host == null || host.isBlank() || port <= 0 || port > 65535) {
+            return;
+        }
+        try {
+            Preferences prefs = Preferences.userNodeForPackage(ChineseCheckersClient.class);
+            prefs.put(PREF_SERVER_HOST, host.trim());
+            prefs.putInt(PREF_SERVER_PORT, port);
+            prefs.flush();
+        } catch (Exception ignored) {}
+    }
 
     private static String loadLastUsername() {
         try {
@@ -5463,10 +5511,14 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                 String newHost = hField.getText().trim();
                 try {
                     int newPort = Integer.parseInt(pField.getText().trim());
-                    lastHost = newHost;
-                    lastPort = newPort;
-                    hostField.setText(newHost);
-                    portField.setText(String.valueOf(newPort));
+                    if (!newHost.isEmpty() && newPort > 0 && newPort <= 65535) {
+                        lastHost = newHost;
+                        lastPort = newPort;
+                        hostField.setText(newHost);
+                        portField.setText(String.valueOf(newPort));
+                        saveServerEndpoint(newHost, newPort);
+                        homeServerStatusBadge.setToolTipText("Server: " + lastHost + ":" + lastPort + " (Click to configure)");
+                    }
                 } catch (NumberFormatException ignored) {}
             }
 
@@ -7684,6 +7736,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                 client.connect();
                 lastHost = host;
                 lastPort = port;
+                saveServerEndpoint(host, port);
                 SwingUtilities.invokeLater(() -> {
                     updateSettingsStatus();
                     updateLobbyHeader();

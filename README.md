@@ -27,7 +27,34 @@ Requires **JDK 17+** (includes `keytool` and Swing/AWT). The client is a desktop
 1. Run `build.bat` (or `./build.sh`) to produce `dist/gamehub-server.jar` and `dist/gamehub-client.jar`.
 2. On the host machine, start the server (`java -jar dist/gamehub-server.jar`) and ensure TCP port `6000` is allowed through the host firewall.
 3. Distribute only `dist/gamehub-client.jar` to other players (do not copy `data/`, `out/`, or `.git/`).
-4. On each client machine, launch `java -jar dist/gamehub-client.jar`, open **Settings -> Server & Network**, and enter the host's LAN IP address and port `6000`.
+4. On each client machine, launch `java -jar dist/gamehub-client.jar`, open **Settings -> Server & Network**, enter the host's IP address and port, and click **SAVE SETTINGS** (saved automatically across restarts).
+
+## Cloud Hosting 24/7 (Docker PaaS with TCP Proxy)
+
+Because `GameServer` speaks a raw **TLS TCP** socket protocol (not HTTP), deploy the server using the included `Dockerfile`, `railway.json`, or `fly.toml`:
+
+### Option A — Railway (Docker + Public TCP Proxy)
+1. In [Railway](https://railway.com/), click **New Project -> Deploy from GitHub Repo** and select `DearDK14/ChineseCheckers-GameHub` (uses `Dockerfile` & `railway.json`).
+2. Add a **Volume** mounted at `/app/data` so `accounts.db`, `stats.db`, and `server-keystore.p12` persist across redeploys.
+3. In **Service Settings -> Networking -> TCP Proxy**, expose internal port **`6000`**. Railway gives you a public `host:port` (e.g., `monorail.proxy.rlwy.net:12345`).
+4. On each player's desktop client, open **Settings -> Server & Network**, enter that Railway `host` and `port`, and click **SAVE SETTINGS**.
+
+### Option B — Fly.io (`fly.toml` Raw TCP Service)
+```bash
+fly auth login
+fly apps create chinesecheckers-gamehub   # edit app name in fly.toml if taken
+fly volumes create gamehub_data --region sin --size 1
+fly deploy
+fly ips allocate-v4 --shared             # or dedicated IPv4 for raw TCP
+```
+Once deployed, players connect using `<your-app>.fly.dev` on port `6000`.
+
+### Option C — Generic Docker Host / Cloud VM
+```bash
+docker build -t gamehub-server .
+docker run -d --name gamehub --restart unless-stopped -p 6000:6000 -v gamehub_data:/app/data gamehub-server
+```
+Server configuration overrides: `GAMEHUB_PORT` (or `PORT`), `GAMEHUB_DATA_DIR`, and `-Dgamehub.tls=false` (debug only). Client default startup overrides: `-Dgamehub.defaultHost=<host> -Dgamehub.defaultPort=<port>`.
 
 ## Architecture
 
@@ -35,7 +62,7 @@ Requires **JDK 17+** (includes `keytool` and Swing/AWT). The client is a desktop
 - **`network/`** — `TlsSupport` (auto-generated PKCS12 server keystore + client TOFU certificate fingerprint verification on `TLSv1.3`/`TLSv1.2`), `GameClient`, and `ServerListener`.
 - **`client/`** — Swing GUI (`ChineseCheckersClient`, `BoardPanel`, `AvatarRenderer`, `SoundEngine`) supporting Offline VS Computer, Online Multiplayer, Avatar DPs, Chat with context-aware AI replies, Leaderboard, and synthesized Web/JavaSound effects.
 - **`model/`** — `BoardState` and `RoomInfo`.
-- **`tests/`** — Dependency-free automated test suite (`79` tests covering board geometry, move validation, rules, PBKDF2 authentication & persistence, log sanitization, stats/leaderboard, rooms, and TLS socket integration).
+- **`tests/`** — Dependency-free automated test suite (`80` tests covering board geometry, move validation, rules, PBKDF2 authentication & persistence, log sanitization, stats/leaderboard, rooms, and TLS socket integration).
 
 ## Feature notes
 

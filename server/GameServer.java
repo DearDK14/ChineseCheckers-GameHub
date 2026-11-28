@@ -33,10 +33,41 @@ public class GameServer {
     private ServerSocket serverSocket;
 
     public GameServer() {
-        this(DEFAULT_PORT, TlsSupport.isTlsEnabledByDefault(),
-                Path.of("data", "accounts.db"),
-                Path.of("data", "stats.db"),
-                Path.of("data", "server-keystore.p12"));
+        this(resolveConfiguredPort(),
+                TlsSupport.isTlsEnabledByDefault(),
+                resolveDataDir().resolve("accounts.db"),
+                resolveDataDir().resolve("stats.db"),
+                resolveDataDir().resolve("server-keystore.p12"));
+    }
+
+    public static int resolveConfiguredPort() {
+        String raw = System.getProperty("gamehub.port");
+        if (raw == null || raw.isBlank()) {
+            raw = System.getenv("GAMEHUB_PORT");
+        }
+        if (raw == null || raw.isBlank()) {
+            raw = System.getenv("PORT");
+        }
+        if (raw != null && !raw.isBlank()) {
+            try {
+                int parsed = Integer.parseInt(raw.trim());
+                if (parsed > 0 && parsed <= 65535) {
+                    return parsed;
+                }
+            } catch (NumberFormatException ignored) {}
+        }
+        return DEFAULT_PORT;
+    }
+
+    public static Path resolveDataDir() {
+        String raw = System.getProperty("gamehub.dataDir");
+        if (raw == null || raw.isBlank()) {
+            raw = System.getenv("GAMEHUB_DATA_DIR");
+        }
+        if (raw != null && !raw.isBlank()) {
+            return Path.of(raw.trim());
+        }
+        return Path.of("data");
     }
 
     public GameServer(int port, boolean useTls, Path accountsFile, Path statsFile, Path keystorePath) {
