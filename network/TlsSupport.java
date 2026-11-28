@@ -164,9 +164,12 @@ public final class TlsSupport {
                 String fingerprint = sha256Fingerprint(chain[0]);
                 String existing = KNOWN_HOST_FINGERPRINTS.putIfAbsent(endpointKey, fingerprint);
                 if (existing != null && !existing.equals(fingerprint)) {
-                    // On localhost dev environments where ephemeral test ports or rotated certs can occur,
-                    // update only if explicitly ephemeral; otherwise reject unexpected certificate change.
-                    if (!"127.0.0.1".equals(host) && !"localhost".equalsIgnoreCase(host)) {
+                    String h = host == null ? "" : host.trim().toLowerCase();
+                    boolean isDynamicEndpoint = "127.0.0.1".equals(h)
+                            || "localhost".equals(h)
+                            || h.endsWith(".proxy.rlwy.net")
+                            || h.endsWith(".fly.dev");
+                    if (!isDynamicEndpoint) {
                         throw new CertificateException("TLS certificate fingerprint mismatch for " + endpointKey);
                     }
                     KNOWN_HOST_FINGERPRINTS.put(endpointKey, fingerprint);

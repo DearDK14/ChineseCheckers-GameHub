@@ -399,16 +399,18 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
     public static final String AVATAR_BOY = "BOY";
     public static final String AVATAR_LADY = "LADY";
+    private static final String DEFAULT_SERVER_HOST = "zephyr.proxy.rlwy.net";
+    private static final int DEFAULT_SERVER_PORT = 55486;
     private static final String PREF_AVATAR_TYPE = "user_avatar_type";
     private static final String PREF_LAST_USERNAME = "last_username";
-    private static final String PREF_SERVER_HOST = "server_host";
-    private static final String PREF_SERVER_PORT = "server_port";
+    private static final String PREF_SERVER_HOST = "cloud_server_host";
+    private static final String PREF_SERVER_PORT = "cloud_server_port";
     private static String currentAvatarType = loadSavedAvatarType();
     private static final List<java.lang.ref.WeakReference<JComponent>> avatarComponents = new ArrayList<>();
 
     private static String loadSavedServerHost() {
         String prop = System.getProperty("gamehub.defaultHost");
-        String fallback = (prop != null && !prop.isBlank()) ? prop.trim() : "localhost";
+        String fallback = (prop != null && !prop.isBlank()) ? prop.trim() : DEFAULT_SERVER_HOST;
         try {
             Preferences prefs = Preferences.userNodeForPackage(ChineseCheckersClient.class);
             String saved = prefs.get(PREF_SERVER_HOST, fallback);
@@ -419,7 +421,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
     }
 
     private static int loadSavedServerPort() {
-        int fallback = 6000;
+        int fallback = DEFAULT_SERVER_PORT;
         String prop = System.getProperty("gamehub.defaultPort");
         if (prop != null && !prop.isBlank()) {
             try {
@@ -5537,6 +5539,10 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             musicBox.setSelected(false);
             volSlider.setValue(80);
             volPercentLabel.setText("80%");
+            if (!hideServerSection && hField != null && pField != null) {
+                hField.setText(DEFAULT_SERVER_HOST);
+                pField.setText(String.valueOf(DEFAULT_SERVER_PORT));
+            }
         });
 
         btnRow.add(saveBtn);

@@ -27,7 +27,7 @@ Requires **JDK 17+** (includes `keytool` and Swing/AWT). The client is a desktop
 1. Run `build.bat` (or `./build.sh`) to produce `dist/gamehub-server.jar` and `dist/gamehub-client.jar`.
 2. On the host machine, start the server (`java -jar dist/gamehub-server.jar`) and ensure TCP port `6000` is allowed through the host firewall.
 3. Distribute only `dist/gamehub-client.jar` to other players (do not copy `data/`, `out/`, or `.git/`).
-4. On each client machine, launch `java -jar dist/gamehub-client.jar`, open **Settings -> Server & Network**, enter the host's IP address and port, and click **SAVE SETTINGS** (saved automatically across restarts).
+4. On each client machine, launch `java -jar dist/gamehub-client.jar` — it connects by default to the live online server (`zephyr.proxy.rlwy.net:55486`), or you can open **Settings -> Server & Network** to switch to a local/LAN server and click **SAVE SETTINGS**.
 
 ## Cloud Hosting 24/7 (Docker PaaS with TCP Proxy)
 
