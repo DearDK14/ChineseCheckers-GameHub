@@ -265,7 +265,6 @@
     guestId: sessionStorage.getItem("cc_guest_id") || ("Guest_" + Math.random().toString(16).slice(2, 8).toUpperCase()),
     avatarDp: localStorage.getItem("cc_avatar_dp") || "BOY",
     theme: localStorage.getItem("cc_theme") || "light",
-    uiScale: Number(localStorage.getItem("cc_ui_scale") || 100),
     aiWins: Number(localStorage.getItem("cc_ai_wins") || 0),
     aiGames: Number(localStorage.getItem("cc_ai_games") || 0),
     onlineWins: 0,
@@ -318,10 +317,10 @@
 
   const $ = (id) => document.getElementById(id);
 
-  function applyThemeAndScale() {
+  function applyTheme() {
     document.documentElement.setAttribute("data-theme", state.theme);
     $("btn-theme-toggle").textContent = state.theme === "dark" ? "☀️" : "🌙";
-    $("app-shell").style.zoom = state.uiScale === 100 ? "" : `${state.uiScale}%`;
+    $("app-shell").style.zoom = "";
   }
 
   function showView(viewId) {
@@ -1455,12 +1454,12 @@
     state.theme = state.theme === "dark" ? "light" : "dark";
     localStorage.setItem("cc_theme", state.theme);
     $("set-dark-theme").checked = state.theme === "dark";
-    applyThemeAndScale();
+    applyTheme();
     if (state.activeView === "view-game") renderGameBoard();
   }
 
   function init() {
-    applyThemeAndScale();
+    applyTheme();
     refreshAccountHeader();
     refreshProfileRankCard();
     startMenuRotation();
@@ -1644,8 +1643,6 @@
       $("set-ambience").checked = Sound.ambience;
       $("set-vol").value = Sound.vol;
       $("set-vol-val").textContent = `${Sound.vol}%`;
-      $("set-scale").value = state.uiScale;
-      $("set-scale-val").textContent = `${state.uiScale}%`;
       $("set-dark-theme").checked = state.theme === "dark";
       openModal("modal-settings");
     };
@@ -1653,15 +1650,12 @@
     $("btn-conn-status").onclick = () => connectWebSocket();
     $("btn-pause-settings").onclick = openSettings;
     $("set-vol").oninput = (e) => { $("set-vol-val").textContent = `${e.target.value}%`; };
-    $("set-scale").oninput = (e) => { $("set-scale-val").textContent = `${e.target.value}%`; };
     $("btn-test-sfx").onclick = () => Sound.test(Number($("set-vol").value));
     $("btn-save-settings").onclick = () => {
       Sound.configure($("set-sfx").checked, $("set-ambience").checked, Number($("set-vol").value));
-      state.uiScale = Number($("set-scale").value);
-      localStorage.setItem("cc_ui_scale", String(state.uiScale));
       state.theme = $("set-dark-theme").checked ? "dark" : "light";
       localStorage.setItem("cc_theme", state.theme);
-      applyThemeAndScale();
+      applyTheme();
       closeModals();
     };
 
@@ -1692,12 +1686,41 @@
     const exitToMenu = () => {
       cleanupGameTimers();
       state.isGameActive = false;
+      state.isPaused = false;
+      state.exitFromPause = false;
       closeModals();
       if (!state.isAiMode && state.currentRoomId) sendWs("LEAVE_ROOM", state.currentRoomId);
       else showView("view-menu");
     };
-    $("btn-exit-game").onclick = exitToMenu;
-    $("btn-pause-exit").onclick = exitToMenu;
+    const requestExitGame = () => {
+      if (!state.isGameActive) {
+        exitToMenu();
+        return;
+      }
+      state.exitFromPause = state.isPaused;
+      if (state.isAiMode && !state.isPaused) {
+        state.isPaused = true;
+        state.pauseStartMs = Date.now();
+      }
+      openModal("modal-exit-confirm");
+    };
+    const cancelExitConfirm = () => {
+      if (state.exitFromPause) {
+        state.exitFromPause = false;
+        openModal("modal-pause");
+        return;
+      }
+      if (state.isAiMode && state.isPaused) {
+        state.gameStartMs += (Date.now() - state.pauseStartMs);
+        state.isPaused = false;
+        if (isBot(state.currentPlayer)) scheduleAiMove();
+      }
+      closeModals();
+    };
+    $("btn-exit-game").onclick = requestExitGame;
+    $("btn-pause-exit").onclick = requestExitGame;
+    $("btn-exit-stay").onclick = cancelExitConfirm;
+    $("btn-exit-confirm").onclick = exitToMenu;
     $("btn-go-menu").onclick = exitToMenu;
     $("btn-go-rematch").onclick = () => {
       closeModals();
@@ -1711,7 +1734,6 @@
       }
     };
 
-    document.querySelectorAll(".react-chip").forEach((b) => { b.onclick = () => sendReaction(b.dataset.emoji); });
     document.querySelectorAll(".emote-chip").forEach((b) => { b.onclick = () => sendChatMessage(b.dataset.msg); });
     $("btn-chat-send").onclick = () => { sendChatMessage($("chat-input").value); $("chat-input").value = ""; };
     $("chat-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("btn-chat-send").click(); } });
@@ -1725,7 +1747,8 @@
         return;
       }
       if (e.key === "Escape") {
-        if (!$("modal-backdrop").classList.contains("hidden")) closeModals();
+        if (!$("modal-exit-confirm").classList.contains("hidden")) cancelExitConfirm();
+        else if (!$("modal-backdrop").classList.contains("hidden")) closeModals();
         else if (state.selectedCell) { state.selectedCell = null; state.hops = []; state.jumpsMap = new Map(); renderGameBoard(); }
       } else if (e.key === "h" || e.key === "H") {
         triggerHint();
@@ -1749,6 +1772,13 @@
       }, 450);
     }
   }
+
+  window.addEventListener("beforeunload", (e) => {
+    if (state.isGameActive) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+  });
 
   window.addEventListener("DOMContentLoaded", init);
 })();

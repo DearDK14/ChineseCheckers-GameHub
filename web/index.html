@@ -68,7 +68,7 @@
               <button id="btn-go-rules" class="btn btn-gold">📖 &nbsp; HOW TO PLAY</button>
             </div>
           </div>
-          <div class="home-footer">Chinese Checkers • Deluxe Edition &nbsp;|&nbsp; <a href="/dashboard" target="_blank" rel="noopener" class="footer-link">📡 Server Monitor</a></div>
+          <div class="home-footer">Chinese Checkers • Deluxe Edition</div>
         </div>
       </section>
 
@@ -176,7 +176,6 @@
               <div class="sub-card-head">
                 <h3>🔑 Join a Room</h3>
                 <div class="inline-actions">
-                  <a href="/dashboard" target="_blank" rel="noopener" class="btn btn-white btn-xs" style="text-decoration:none">📡 Monitor</a>
                   <button id="btn-refresh-rooms" class="btn btn-white btn-xs">🔄 Refresh</button>
                 </div>
               </div>
@@ -270,15 +269,7 @@
               </div>
 
               <div class="water-card side-mini-card chat-card">
-                <div class="panel-hdr">🎭 REACTIONS &amp; CHAT</div>
-                <div class="react-row">
-                  <button class="react-chip" data-emoji="👏" title="Clap">👏</button>
-                  <button class="react-chip" data-emoji="🔥" title="Fire">🔥</button>
-                  <button class="react-chip" data-emoji="😮" title="Wow">😮</button>
-                  <button class="react-chip" data-emoji="🤔" title="Thinking">🤔</button>
-                  <button class="react-chip" data-emoji="👋" title="Wave">👋</button>
-                  <button class="react-chip" data-emoji="🏆" title="Trophy">🏆</button>
-                </div>
+                <div class="panel-hdr">💬 CHAT</div>
                 <div id="chat-history" class="chat-history"></div>
                 <div class="emote-row">
                   <button class="emote-chip" data-msg="GG!">GG!</button>
@@ -419,11 +410,6 @@
           <strong id="set-vol-val">80%</strong>
           <button id="btn-test-sfx" type="button" class="btn btn-cyan btn-xs">▶ Test</button>
         </div>
-        <div class="vol-row">
-          <span>UI Scale:</span>
-          <input id="set-scale" type="range" min="85" max="115" value="100" />
-          <strong id="set-scale-val">100%</strong>
-        </div>
         <label class="check-row"><input id="set-dark-theme" type="checkbox" /> Deep Ocean Dark Theme</label>
       </div>
       <div class="sub-card mt-10 shortcuts-card">
@@ -480,6 +466,16 @@
         <button id="btn-resume-game" class="btn btn-green full">▶ RESUME MATCH</button>
         <button id="btn-pause-settings" class="btn btn-cyan full">⚙ GAME SETTINGS</button>
         <button id="btn-pause-exit" class="btn btn-red full">🚪 EXIT TO MENU</button>
+      </div>
+    </div>
+
+    <div id="modal-exit-confirm" class="water-card modal-box hidden">
+      <h2 class="card-title" style="color:var(--red);">🚪 EXIT GAME?</h2>
+      <p class="card-sub">Are you sure you want to leave the current game?</p>
+      <p class="mini-sub" style="color:var(--coral);font-weight:700;margin-bottom:16px;">Leaving the game will forfeit the current match.</p>
+      <div class="btn-row-2">
+        <button id="btn-exit-stay" class="btn btn-green">CONTINUE PLAYING</button>
+        <button id="btn-exit-confirm" class="btn btn-red">LEAVE GAME</button>
       </div>
     </div>
   </div>

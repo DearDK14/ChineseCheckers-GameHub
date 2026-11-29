@@ -7731,7 +7731,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         chatCard.setPreferredSize(new Dimension(220, 154));
         chatCard.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        JLabel chatHeader = new JLabel("💬  QUICK REACTIONS");
+        JLabel chatHeader = new JLabel("💬  QUICK CHAT");
         chatHeader.setFont(new Font("SansSerif", Font.BOLD, 11));
         chatHeader.setForeground(CANDY_PURPLE);
         chatHeader.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -7740,7 +7740,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         emotesRow.setOpaque(false);
         emotesRow.setPreferredSize(new Dimension(200, 62));
         emotesRow.setMaximumSize(new Dimension(204, 66));
-        String[] emotes = {"👏", "🔥", "😮", "🤔", "GG!", "Nice!", "Hi!"};
+        String[] emotes = {"GG!", "Nice!", "Wow!", "GL!", "Hi!"};
         for (String em : emotes) {
             JButton emBtn = new JButton(em) {
                 @Override
