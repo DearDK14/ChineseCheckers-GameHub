@@ -9,8 +9,11 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.security.spec.InvalidKeySpecException;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -38,6 +41,11 @@ public class AuthManager {
 
     private static final int MAX_FAILED_LOGINS = 8;
     private static final long LOGIN_LOCKOUT_MILLIS = 15_000L;
+    private static final int MIN_QUESTION_LENGTH = 4;
+    private static final int MAX_QUESTION_LENGTH = 120;
+    private static final int MIN_ANSWER_LENGTH = 2;
+    private static final int MAX_ANSWER_LENGTH = 100;
+    private static final String ACCOUNT_RECOVERY_LOCK_KEY = "__recover_account__";
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -46,13 +54,33 @@ public class AuthManager {
         long lockedUntil;
     }
 
-    private static class StoredCredential {
+    private static class SaltedHash {
         final String salt;
         final String hash;
 
-        StoredCredential(String salt, String hash) {
+        SaltedHash(String salt, String hash) {
             this.salt = salt;
             this.hash = hash;
+        }
+    }
+
+    private static class StoredCredential {
+        final String salt;
+        final String hash;
+        final String recoveryQuestion;
+        final String answerSalt;
+        final String answerHash;
+
+        StoredCredential(String salt, String hash) {
+            this(salt, hash, null, null, null);
+        }
+
+        StoredCredential(String salt, String hash, String recoveryQuestion, String answerSalt, String answerHash) {
+            this.salt = salt;
+            this.hash = hash;
+            this.recoveryQuestion = recoveryQuestion;
+            this.answerSalt = answerSalt;
+            this.answerHash = answerHash;
         }
     }
 
@@ -86,6 +114,11 @@ public class AuthManager {
     }
 
     public synchronized boolean register(String username, String password) {
+        return register(username, password, null, null);
+    }
+
+    public synchronized boolean register(String username, String password,
+                                         String recoveryQuestion, String recoveryAnswer) {
 
         if (!isValidUsername(username) || !isValidPassword(password)) {
             return false;
@@ -95,7 +128,30 @@ public class AuthManager {
             return false;
         }
 
-        StoredCredential credential = hashPassword(password);
+        boolean hasQ = recoveryQuestion != null && !recoveryQuestion.trim().isEmpty();
+        boolean hasA = recoveryAnswer != null && !recoveryAnswer.trim().isEmpty();
+        if (hasQ != hasA) {
+            return false;
+        }
+
+        String trimmedQuestion = null;
+        SaltedHash answerCred = null;
+        if (hasQ) {
+            if (!isValidRecoveryQuestion(recoveryQuestion) || !isValidRecoveryAnswer(recoveryAnswer)) {
+                return false;
+            }
+            trimmedQuestion = recoveryQuestion.trim();
+            answerCred = hashSecret(normalizeAnswer(recoveryAnswer));
+        }
+
+        SaltedHash pwCred = hashSecret(password);
+        StoredCredential credential = new StoredCredential(
+                pwCred.salt,
+                pwCred.hash,
+                trimmedQuestion,
+                answerCred != null ? answerCred.salt : null,
+                answerCred != null ? answerCred.hash : null
+        );
         users.put(username, credential);
         appendToFile(username, credential);
 
@@ -116,7 +172,7 @@ public class AuthManager {
 
         StoredCredential stored = users.get(username);
 
-        if (stored == null || !verifyPassword(password, stored)) {
+        if (stored == null || !verifySecret(password, stored.salt, stored.hash)) {
             recordFailedLogin(username, now);
             return null;
         }
@@ -125,8 +181,10 @@ public class AuthManager {
 
         // Transparently upgrade legacy SHA-256 credentials to PBKDF2 on login
         if (!stored.hash.startsWith(PBKDF2_PREFIX)) {
-            StoredCredential upgraded = hashPassword(password);
-            users.put(username, upgraded);
+            SaltedHash upgraded = hashSecret(password);
+            users.put(username, new StoredCredential(
+                    upgraded.salt, upgraded.hash,
+                    stored.recoveryQuestion, stored.answerSalt, stored.answerHash));
             rewriteAllUsersToFile();
         }
 
@@ -136,6 +194,107 @@ public class AuthManager {
         sessions.put(sessionId, new Session(username));
 
         return sessionId;
+    }
+
+    /**
+     * Returns the saved recovery question for a registered user, or null if absent.
+     */
+    public String getRecoveryQuestion(String username) {
+        if (!isValidUsername(username)) {
+            return null;
+        }
+        StoredCredential cred = users.get(username);
+        return cred == null ? null : cred.recoveryQuestion;
+    }
+
+    /**
+     * Sets or updates the security question and answer for an authenticated non-guest user.
+     */
+    public synchronized boolean setRecoveryQuestion(String sessionId, String question, String answer) {
+        String username = getUsername(sessionId);
+        if (username == null || username.startsWith("Guest_")) {
+            return false;
+        }
+        if (!isValidRecoveryQuestion(question) || !isValidRecoveryAnswer(answer)) {
+            return false;
+        }
+        StoredCredential old = users.get(username);
+        if (old == null) {
+            return false;
+        }
+        SaltedHash ansCred = hashSecret(normalizeAnswer(answer));
+        users.put(username, new StoredCredential(
+                old.salt, old.hash, question.trim(), ansCred.salt, ansCred.hash));
+        rewriteAllUsersToFile();
+        return true;
+    }
+
+    /**
+     * Resets the password of {@code username} after verifying the security answer.
+     */
+    public synchronized boolean recoverPassword(String username, String answer, String newPassword) {
+        if (!isValidUsername(username) || !isValidRecoveryAnswer(answer) || !isValidPassword(newPassword)) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        FailedLoginTracker tracker = failedLogins.get(username);
+        if (tracker != null && now < tracker.lockedUntil) {
+            return false;
+        }
+        StoredCredential stored = users.get(username);
+        if (stored == null || stored.recoveryQuestion == null
+                || stored.answerSalt == null || stored.answerHash == null) {
+            return false;
+        }
+        if (!verifySecret(normalizeAnswer(answer), stored.answerSalt, stored.answerHash)) {
+            recordFailedLogin(username, now);
+            return false;
+        }
+        failedLogins.remove(username);
+        SaltedHash pwCred = hashSecret(newPassword);
+        users.put(username, new StoredCredential(
+                pwCred.salt, pwCred.hash,
+                stored.recoveryQuestion, stored.answerSalt, stored.answerHash));
+        sessions.entrySet().removeIf(entry -> entry.getValue().username.equals(username));
+        rewriteAllUsersToFile();
+        return true;
+    }
+
+    /**
+     * Finds registered account usernames matching the given security question and answer.
+     */
+    public synchronized List<String> recoverAccountUsernames(String question, String answer) {
+        if (!isValidRecoveryQuestion(question) || !isValidRecoveryAnswer(answer)) {
+            return Collections.emptyList();
+        }
+        long now = System.currentTimeMillis();
+        FailedLoginTracker tracker = failedLogins.get(ACCOUNT_RECOVERY_LOCK_KEY);
+        if (tracker != null && now < tracker.lockedUntil) {
+            return Collections.emptyList();
+        }
+
+        String qNorm = question.trim().toLowerCase(Locale.ROOT);
+        String aNorm = normalizeAnswer(answer);
+        List<String> matches = new ArrayList<>();
+        for (Map.Entry<String, StoredCredential> entry : users.entrySet()) {
+            String uname = entry.getKey();
+            if (uname.startsWith("Guest_")) {
+                continue;
+            }
+            StoredCredential cred = entry.getValue();
+            if (cred.recoveryQuestion != null && cred.answerSalt != null && cred.answerHash != null
+                    && cred.recoveryQuestion.trim().toLowerCase(Locale.ROOT).equals(qNorm)
+                    && verifySecret(aNorm, cred.answerSalt, cred.answerHash)) {
+                matches.add(uname);
+            }
+        }
+        Collections.sort(matches);
+        if (matches.isEmpty()) {
+            recordFailedLogin(ACCOUNT_RECOVERY_LOCK_KEY, now);
+        } else {
+            failedLogins.remove(ACCOUNT_RECOVERY_LOCK_KEY);
+        }
+        return matches;
     }
 
     private void recordFailedLogin(String username, long now) {
@@ -206,40 +365,68 @@ public class AuthManager {
                 && !password.contains("|");
     }
 
+    public static boolean isValidRecoveryQuestion(String question) {
+        if (question == null) {
+            return false;
+        }
+        String trimmed = question.trim();
+        return trimmed.length() >= MIN_QUESTION_LENGTH
+                && trimmed.length() <= MAX_QUESTION_LENGTH
+                && !trimmed.contains("|")
+                && !trimmed.contains("\n")
+                && !trimmed.contains("\r");
+    }
+
+    public static boolean isValidRecoveryAnswer(String answer) {
+        if (answer == null) {
+            return false;
+        }
+        String trimmed = answer.trim();
+        return trimmed.length() >= MIN_ANSWER_LENGTH
+                && trimmed.length() <= MAX_ANSWER_LENGTH
+                && !trimmed.contains("|")
+                && !trimmed.contains("\n")
+                && !trimmed.contains("\r");
+    }
+
+    private static String normalizeAnswer(String answer) {
+        return answer.trim().toLowerCase(Locale.ROOT);
+    }
+
     // ------------------------------------------------------------------
-    // Password hashing: salted PBKDF2WithHmacSHA256 (65,536 iterations,
+    // Secret hashing: salted PBKDF2WithHmacSHA256 (65,536 iterations,
     // 256-bit key) using Java's built-in JCA provider, with fallback
     // verification and transparent upgrade for any legacy SHA-256 hashes.
     // ------------------------------------------------------------------
 
-    private StoredCredential hashPassword(String password) {
+    private SaltedHash hashSecret(String secret) {
 
         byte[] saltBytes = new byte[16];
         RANDOM.nextBytes(saltBytes);
 
         String salt = Base64.getEncoder().encodeToString(saltBytes);
-        String derived = pbkdf2(password, saltBytes, PBKDF2_ITERATIONS);
+        String derived = pbkdf2(secret, saltBytes, PBKDF2_ITERATIONS);
 
-        return new StoredCredential(salt, PBKDF2_PREFIX + PBKDF2_ITERATIONS + "$" + derived);
+        return new SaltedHash(salt, PBKDF2_PREFIX + PBKDF2_ITERATIONS + "$" + derived);
     }
 
-    private boolean verifyPassword(String password, StoredCredential stored) {
-        if (stored.hash.startsWith(PBKDF2_PREFIX)) {
-            String[] parts = stored.hash.split("\\$", 3);
+    private boolean verifySecret(String secret, String salt, String hash) {
+        if (hash.startsWith(PBKDF2_PREFIX)) {
+            String[] parts = hash.split("\\$", 3);
             if (parts.length != 3) {
                 return false;
             }
             try {
                 int iterations = Integer.parseInt(parts[1]);
-                byte[] saltBytes = Base64.getDecoder().decode(stored.salt);
-                String candidate = pbkdf2(password, saltBytes, iterations);
+                byte[] saltBytes = Base64.getDecoder().decode(salt);
+                String candidate = pbkdf2(secret, saltBytes, iterations);
                 return constantTimeEquals(candidate, parts[2]);
             } catch (IllegalArgumentException e) {
                 return false;
             }
         }
-        String candidate = sha256(stored.salt + password);
-        return constantTimeEquals(candidate, stored.hash);
+        String candidate = sha256(salt + secret);
+        return constantTimeEquals(candidate, hash);
     }
 
     private String pbkdf2(String password, byte[] saltBytes, int iterations) {
@@ -291,15 +478,36 @@ public class AuthManager {
                 if (line == null || line.trim().isEmpty()) {
                     continue;
                 }
-                String[] parts = line.split("\\|", 3);
-                if (parts.length == 3 && isValidUsername(parts[0])
+                String[] parts = line.split("\\|", -1);
+                if ((parts.length == 3 || parts.length == 6) && isValidUsername(parts[0])
                         && !parts[1].isEmpty() && !parts[2].isEmpty()) {
-                    users.put(parts[0], new StoredCredential(parts[1], parts[2]));
+                    if (parts.length == 6 && !parts[3].isEmpty() && !parts[4].isEmpty() && !parts[5].isEmpty()) {
+                        try {
+                            String decodedQ = new String(
+                                    Base64.getDecoder().decode(parts[3]), StandardCharsets.UTF_8);
+                            users.put(parts[0], new StoredCredential(
+                                    parts[1], parts[2], decodedQ, parts[4], parts[5]));
+                        } catch (IllegalArgumentException ignored) {
+                            users.put(parts[0], new StoredCredential(parts[1], parts[2]));
+                        }
+                    } else {
+                        users.put(parts[0], new StoredCredential(parts[1], parts[2]));
+                    }
                 }
             }
         } catch (IOException e) {
             System.err.println("Warning: could not load persisted accounts from " + storageFile + ": " + e.getMessage());
         }
+    }
+
+    private String formatEntry(String username, StoredCredential cred) {
+        if (cred.recoveryQuestion != null && cred.answerSalt != null && cred.answerHash != null) {
+            String qB64 = Base64.getEncoder().encodeToString(
+                    cred.recoveryQuestion.getBytes(StandardCharsets.UTF_8));
+            return username + "|" + cred.salt + "|" + cred.hash + "|"
+                    + qB64 + "|" + cred.answerSalt + "|" + cred.answerHash;
+        }
+        return username + "|" + cred.salt + "|" + cred.hash;
     }
 
     private void appendToFile(String username, StoredCredential cred) {
@@ -311,7 +519,7 @@ public class AuthManager {
             if (parent != null) {
                 Files.createDirectories(parent);
             }
-            String entry = username + "|" + cred.salt + "|" + cred.hash + System.lineSeparator();
+            String entry = formatEntry(username, cred) + System.lineSeparator();
             Files.writeString(storageFile, entry, StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } catch (IOException e) {
@@ -330,9 +538,7 @@ public class AuthManager {
             }
             StringBuilder sb = new StringBuilder();
             for (Map.Entry<String, StoredCredential> e : users.entrySet()) {
-                sb.append(e.getKey()).append("|")
-                        .append(e.getValue().salt).append("|")
-                        .append(e.getValue().hash).append(System.lineSeparator());
+                sb.append(formatEntry(e.getKey(), e.getValue())).append(System.lineSeparator());
             }
             Files.writeString(storageFile, sb.toString(), StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);

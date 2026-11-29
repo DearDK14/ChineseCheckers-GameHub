@@ -235,6 +235,22 @@ public class ServerManager {
                 handleLogin(client, parts);
                 break;
 
+            case "GET_RECOVERY_QUESTION":
+                handleGetRecoveryQuestion(client, parts);
+                break;
+
+            case "RECOVER_PASSWORD":
+                handleRecoverPassword(client, parts);
+                break;
+
+            case "RECOVER_ACCOUNT":
+                handleRecoverAccount(client, parts);
+                break;
+
+            case "SET_RECOVERY":
+                handleSetRecovery(client, parts);
+                break;
+
             case "LOGOUT":
                 handleLogout(client);
                 break;
@@ -331,11 +347,15 @@ public class ServerManager {
 
         String username = parts[1];
         String password = parts[2];
+        String question = parts.length >= 4 ? parts[3] : null;
+        String answer = parts.length >= 5 ? parts[4] : null;
 
         boolean registered =
                 authManager.register(
                         username,
-                        password
+                        password,
+                        question,
+                        answer
                 );
 
         if (registered) {
@@ -344,8 +364,69 @@ public class ServerManager {
             );
         } else {
             client.sendMessage(
-                    "REGISTER_FAILED|Username already exists or invalid data"
+                    "REGISTER_FAILED|Username exists or invalid password/security question"
             );
+        }
+    }
+
+    private void handleGetRecoveryQuestion(ClientHandler client, String[] parts) {
+        if (parts.length < 2 || parts[1].isBlank()) {
+            client.sendMessage("RECOVERY_QUESTION_FAILED|Username is required");
+            return;
+        }
+        String username = parts[1].trim();
+        String question = authManager.getRecoveryQuestion(username);
+        if (question == null) {
+            client.sendMessage("RECOVERY_QUESTION_FAILED|No recovery question found for this account");
+            return;
+        }
+        client.sendMessage("RECOVERY_QUESTION|" + username + "|" + question);
+    }
+
+    private void handleRecoverPassword(ClientHandler client, String[] parts) {
+        if (parts.length < 4) {
+            client.sendMessage("RECOVER_PASSWORD_FAILED|Username, security answer, and new password are required");
+            return;
+        }
+        String username = parts[1].trim();
+        String answer = parts[2];
+        String newPassword = parts[3];
+        if (authManager.recoverPassword(username, answer, newPassword)) {
+            client.sendMessage("RECOVER_PASSWORD_SUCCESS|" + username);
+        } else {
+            client.sendMessage("RECOVER_PASSWORD_FAILED|Wrong security answer, lockout active, or invalid password");
+        }
+    }
+
+    private void handleRecoverAccount(ClientHandler client, String[] parts) {
+        if (parts.length < 3) {
+            client.sendMessage("RECOVER_ACCOUNT_FAILED|Security question and answer are required");
+            return;
+        }
+        String question = parts[1];
+        String answer = parts[2];
+        List<String> matches = authManager.recoverAccountUsernames(question, answer);
+        if (matches.isEmpty()) {
+            client.sendMessage("RECOVER_ACCOUNT_FAILED|No registered account matched that question and answer");
+            return;
+        }
+        client.sendMessage("RECOVER_ACCOUNT_SUCCESS|" + String.join(",", matches));
+    }
+
+    private void handleSetRecovery(ClientHandler client, String[] parts) {
+        String sessionId = clientSessions.get(client);
+        if (sessionId == null) {
+            client.sendMessage("SET_RECOVERY_FAILED|Please log in first");
+            return;
+        }
+        if (parts.length < 3) {
+            client.sendMessage("SET_RECOVERY_FAILED|Security question and answer are required");
+            return;
+        }
+        if (authManager.setRecoveryQuestion(sessionId, parts[1], parts[2])) {
+            client.sendMessage("SET_RECOVERY_SUCCESS|" + parts[1].trim());
+        } else {
+            client.sendMessage("SET_RECOVERY_FAILED|Invalid security question or answer (min 4 / 2 chars, no '|')");
         }
     }
 

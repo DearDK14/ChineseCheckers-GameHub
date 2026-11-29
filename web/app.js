@@ -677,6 +677,71 @@
         refreshAccountHeader();
         showView("view-menu");
         break;
+      case "RECOVERY_QUESTION": {
+        const user = parts[1] || "", q = parts[2] || "";
+        if (state.username && user === state.username && $("auth-guest-view").classList.contains("hidden")) {
+          $("profile-recovery-status").textContent = `🛡️ Security Question: ${q}`;
+        } else {
+          $("rec-pass-user").value = user;
+          $("rec-pass-question-text").textContent = q;
+          $("rec-pass-step2").classList.remove("hidden");
+          setAuthMsg("Answer your security question and choose a new password.", "info");
+        }
+        break;
+      }
+      case "RECOVERY_QUESTION_FAILED":
+        if (state.username && $("auth-guest-view").classList.contains("hidden")) {
+          $("profile-recovery-status").textContent = "🛡️ No recovery question set yet. Add one below!";
+        } else {
+          $("rec-pass-step2").classList.add("hidden");
+          setAuthMsg(parts[1] || "No recovery question found for this account.", "err");
+        }
+        break;
+      case "RECOVER_PASSWORD_SUCCESS": {
+        resetAuthSubmitBtns();
+        const user = parts[1] || "";
+        $("login-user").value = user;
+        $("login-pass").value = "";
+        $("rec-pass-answer").value = "";
+        $("rec-pass-new").value = "";
+        $("rec-pass-confirm").value = "";
+        $("rec-pass-step2").classList.add("hidden");
+        $("tab-login").click();
+        setAuthMsg(`✓ Password updated for @${user}! You can now log in.`, "ok");
+        break;
+      }
+      case "RECOVER_PASSWORD_FAILED":
+        resetAuthSubmitBtns();
+        setAuthMsg(parts[1] || "Password recovery failed.", "err");
+        break;
+      case "RECOVER_ACCOUNT_SUCCESS": {
+        resetAuthSubmitBtns();
+        const foundList = (parts[1] || "").split(",").filter(Boolean);
+        const primary = foundList[0] || "";
+        state.recoveredUsername = primary;
+        $("rec-acct-found-text").textContent = foundList.length > 1
+          ? `Found accounts: ${foundList.map((u) => "@" + u).join(", ")}`
+          : `Recovered Account: @${primary}`;
+        $("rec-acct-result").classList.remove("hidden");
+        setAuthMsg("✓ Account found!", "ok");
+        break;
+      }
+      case "RECOVER_ACCOUNT_FAILED":
+        resetAuthSubmitBtns();
+        $("rec-acct-result").classList.add("hidden");
+        setAuthMsg(parts[1] || "No matching account found.", "err");
+        break;
+      case "SET_RECOVERY_SUCCESS":
+        $("prof-sec-answer").value = "";
+        $("prof-rec-msg").textContent = "✓ Security question saved!";
+        $("prof-rec-msg").className = "status-msg ok";
+        $("profile-recovery-status").textContent = `🛡️ Security Question: ${parts[1] || ""}`;
+        $("form-set-recovery").classList.add("hidden");
+        break;
+      case "SET_RECOVERY_FAILED":
+        $("prof-rec-msg").textContent = parts[1] || "Could not save security question.";
+        $("prof-rec-msg").className = "status-msg err";
+        break;
       case "PLAYER_STATS":
         if (parts[1] === state.username) {
           state.onlineWins = Number(parts[2] || 0);
@@ -1419,6 +1484,24 @@
     $("btn-submit-login").textContent = "🔑 LOG IN";
     $("btn-submit-reg").disabled = false;
     $("btn-submit-reg").textContent = "✨ CREATE ID";
+    $("btn-submit-rec-pass").disabled = false;
+    $("btn-submit-rec-pass").textContent = "🔒 RESET PASSWORD";
+    $("btn-submit-rec-acct").disabled = false;
+    $("btn-submit-rec-acct").textContent = "🔎 RECOVER ACCOUNT";
+  }
+
+  function bindQuestionSelect(selectId, customId) {
+    const sel = $(selectId), custom = $(customId);
+    sel.onchange = () => {
+      const isCustom = sel.value === "__custom__";
+      custom.classList.toggle("hidden", !isCustom);
+      if (isCustom) custom.focus();
+    };
+  }
+
+  function readSelectedQuestion(selectId, customId) {
+    const sel = $(selectId);
+    return sel.value === "__custom__" ? $(customId).value.trim() : sel.value.trim();
   }
 
   function updateSetupHints() {
@@ -1485,12 +1568,18 @@
         $("profile-verified-badge").textContent = "● Verified Player ID";
         $("btn-open-login-form").classList.add("hidden");
         $("btn-logout").classList.remove("hidden");
+        $("profile-recovery-card").classList.remove("hidden");
+        $("form-set-recovery").classList.add("hidden");
+        $("prof-rec-msg").textContent = "";
+        $("profile-recovery-status").textContent = "🛡️ Checking recovery question...";
         sendWs("GET_STATS");
+        sendWs("GET_RECOVERY_QUESTION", state.username);
       } else {
         $("profile-card-title").textContent = "GUEST PROFILE";
         $("profile-username").textContent = state.guestId;
         $("profile-verified-badge").textContent = "● Guest ID Mode";
         $("btn-logout").classList.add("hidden");
+        $("profile-recovery-card").classList.add("hidden");
         $("btn-open-login-form").classList.toggle("hidden", state.isGameActive);
       }
       openModal("modal-auth");
@@ -1504,24 +1593,46 @@
     };
     $("btn-profile-done").onclick = closeModals;
 
-    $("tab-login").onclick = () => {
-      $("tab-login").className = "tab-pill active-azure";
-      $("tab-register").className = "tab-pill";
-      $("form-login").classList.remove("hidden");
-      $("form-register").classList.add("hidden");
+    const showAuthTab = (mode) => {
+      $("tab-login").className = mode === "login" ? "tab-pill active-azure" : "tab-pill";
+      $("tab-register").className = mode === "reg" ? "tab-pill active-green" : "tab-pill";
+      $("tab-recover").className = mode === "recover" ? "tab-pill active-amber" : "tab-pill";
+      $("form-login").classList.toggle("hidden", mode !== "login");
+      $("form-register").classList.toggle("hidden", mode !== "reg");
+      $("panel-recover").classList.toggle("hidden", mode !== "recover");
       setAuthMsg("");
     };
-    $("tab-register").onclick = () => {
-      $("tab-register").className = "tab-pill active-green";
-      $("tab-login").className = "tab-pill";
-      $("form-register").classList.remove("hidden");
-      $("form-login").classList.add("hidden");
+    $("tab-login").onclick = () => showAuthTab("login");
+    $("tab-register").onclick = () => showAuthTab("reg");
+    $("tab-recover").onclick = () => showAuthTab("recover");
+    $("btn-forgot-link").onclick = () => {
+      const typedUser = $("login-user").value.trim();
+      if (typedUser) $("rec-pass-user").value = typedUser;
+      showAuthTab("recover");
+    };
+
+    const showRecoverMode = (mode) => {
+      $("subtab-rec-pass").className = mode === "pass" ? "tab-pill active-azure" : "tab-pill";
+      $("subtab-rec-acct").className = mode === "acct" ? "tab-pill active-amber" : "tab-pill";
+      $("form-recover-pass").classList.toggle("hidden", mode !== "pass");
+      $("form-recover-acct").classList.toggle("hidden", mode !== "acct");
       setAuthMsg("");
     };
+    $("subtab-rec-pass").onclick = () => showRecoverMode("pass");
+    $("subtab-rec-acct").onclick = () => showRecoverMode("acct");
+
+    bindQuestionSelect("reg-sec-q-select", "reg-sec-q-custom");
+    bindQuestionSelect("rec-acct-q-select", "rec-acct-q-custom");
+    bindQuestionSelect("prof-sec-q-select", "prof-sec-q-custom");
+
     $("login-show-pass").onchange = (e) => { $("login-pass").type = e.target.checked ? "text" : "password"; };
     $("reg-show-pass").onchange = (e) => {
       const t = e.target.checked ? "text" : "password";
       $("reg-pass").type = t; $("reg-confirm").type = t;
+    };
+    $("rec-show-pass").onchange = (e) => {
+      const t = e.target.checked ? "text" : "password";
+      $("rec-pass-new").type = t; $("rec-pass-confirm").type = t;
     };
 
     document.querySelectorAll(".dp-choice").forEach((btn) => {
@@ -1548,13 +1659,85 @@
     $("form-register").onsubmit = (e) => {
       e.preventDefault();
       const u = $("reg-user").value.trim(), p = $("reg-pass").value, c = $("reg-confirm").value;
+      const q = readSelectedQuestion("reg-sec-q-select", "reg-sec-q-custom");
+      const a = $("reg-sec-answer").value.trim();
       if (!/^[A-Za-z0-9_]{3,20}$/.test(u)) { setAuthMsg("Username must be 3-20 letters, digits, or _."); return; }
       if (p.length < 4 || p.includes("|")) { setAuthMsg("Password must be min 4 characters (no '|')."); return; }
       if (p !== c) { setAuthMsg("Passwords do not match."); return; }
+      if (q.length < 4 || q.includes("|")) { setAuthMsg("Security question must be at least 4 chars (no '|')."); return; }
+      if (a.length < 2 || a.includes("|")) { setAuthMsg("Security answer must be at least 2 chars (no '|')."); return; }
       $("btn-submit-reg").disabled = true; $("btn-submit-reg").textContent = "CREATING ID...";
       setAuthMsg("Creating ID...", "info");
       state.pendingAuthIntent = { user: u, pass: p, isGuest: false };
-      connectWebSocket(() => sendWs("REGISTER", u, p));
+      connectWebSocket(() => sendWs("REGISTER", u, p, q, a));
+    };
+
+    $("btn-rec-get-q").onclick = () => {
+      const u = $("rec-pass-user").value.trim();
+      if (!u) { setAuthMsg("Enter your username first."); return; }
+      setAuthMsg("Fetching security question...", "info");
+      connectWebSocket(() => sendWs("GET_RECOVERY_QUESTION", u));
+    };
+
+    $("form-recover-pass").onsubmit = (e) => {
+      e.preventDefault();
+      if ($("rec-pass-step2").classList.contains("hidden")) {
+        $("btn-rec-get-q").click();
+        return;
+      }
+      const u = $("rec-pass-user").value.trim();
+      const a = $("rec-pass-answer").value.trim();
+      const np = $("rec-pass-new").value, cp = $("rec-pass-confirm").value;
+      if (a.length < 2 || a.includes("|")) { setAuthMsg("Enter your security answer."); return; }
+      if (np.length < 4 || np.includes("|")) { setAuthMsg("New password must be min 4 characters (no '|')."); return; }
+      if (np !== cp) { setAuthMsg("New passwords do not match."); return; }
+      $("btn-submit-rec-pass").disabled = true; $("btn-submit-rec-pass").textContent = "RESETTING...";
+      setAuthMsg("Verifying answer...", "info");
+      connectWebSocket(() => sendWs("RECOVER_PASSWORD", u, a, np));
+    };
+
+    $("form-recover-acct").onsubmit = (e) => {
+      e.preventDefault();
+      const q = readSelectedQuestion("rec-acct-q-select", "rec-acct-q-custom");
+      const a = $("rec-acct-answer").value.trim();
+      if (q.length < 4 || q.includes("|")) { setAuthMsg("Enter your security question (min 4 chars)."); return; }
+      if (a.length < 2 || a.includes("|")) { setAuthMsg("Enter your security answer (min 2 chars)."); return; }
+      $("btn-submit-rec-acct").disabled = true; $("btn-submit-rec-acct").textContent = "SEARCHING...";
+      setAuthMsg("Checking security question & answer...", "info");
+      connectWebSocket(() => sendWs("RECOVER_ACCOUNT", q, a));
+    };
+
+    $("btn-rec-use-login").onclick = () => {
+      if (state.recoveredUsername) $("login-user").value = state.recoveredUsername;
+      showAuthTab("login");
+    };
+    $("btn-rec-use-reset").onclick = () => {
+      if (state.recoveredUsername) $("rec-pass-user").value = state.recoveredUsername;
+      showRecoverMode("pass");
+      if (state.recoveredUsername) $("btn-rec-get-q").click();
+    };
+
+    $("btn-toggle-set-rec").onclick = () => {
+      $("form-set-recovery").classList.toggle("hidden");
+      $("prof-rec-msg").textContent = "";
+    };
+    $("form-set-recovery").onsubmit = (e) => {
+      e.preventDefault();
+      const q = readSelectedQuestion("prof-sec-q-select", "prof-sec-q-custom");
+      const a = $("prof-sec-answer").value.trim();
+      if (q.length < 4 || q.includes("|")) {
+        $("prof-rec-msg").textContent = "Question must be at least 4 chars (no '|').";
+        $("prof-rec-msg").className = "status-msg err";
+        return;
+      }
+      if (a.length < 2 || a.includes("|")) {
+        $("prof-rec-msg").textContent = "Answer must be at least 2 chars (no '|').";
+        $("prof-rec-msg").className = "status-msg err";
+        return;
+      }
+      $("prof-rec-msg").textContent = "Saving...";
+      $("prof-rec-msg").className = "status-msg info";
+      sendWs("SET_RECOVERY", q, a);
     };
 
     $("btn-continue-guest").onclick = closeModals;

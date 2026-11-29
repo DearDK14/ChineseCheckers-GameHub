@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.Base64;
+import java.util.List;
 
 import static tests.SimpleTest.*;
 
@@ -160,5 +161,70 @@ public class AuthManagerTest {
 
         String moveLog = ClientHandler.sanitizeForLog("MOVE|ROOM1|3|9|4|10");
         assertEquals("non-secret move command should stay readable", "MOVE|ROOM1|3|9|4|10", moveLog);
+
+        String recPwMasked = ClientHandler.sanitizeForLog("RECOVER_PASSWORD|alice_1|Fluffy|NewPass99");
+        assertEquals("recover password log should mask answer and new password",
+                "RECOVER_PASSWORD|alice_1|***", recPwMasked);
+        assertFalse("recover password log must not leak answer", recPwMasked.contains("Fluffy"));
+        assertFalse("recover password log must not leak new password", recPwMasked.contains("NewPass99"));
+
+        String setRecMasked = ClientHandler.sanitizeForLog("SET_RECOVERY|What pet?|Fluffy");
+        assertEquals("set recovery log should mask question and answer", "SET_RECOVERY|***", setRecMasked);
+        assertFalse("set recovery log must not leak answer", setRecMasked.contains("Fluffy"));
+
+        String recAcctMasked = ClientHandler.sanitizeForLog("RECOVER_ACCOUNT|What pet?|Fluffy");
+        assertEquals("recover account log should mask answer", "RECOVER_ACCOUNT|***", recAcctMasked);
+        assertFalse("recover account log must not leak answer", recAcctMasked.contains("Fluffy"));
+    }
+
+    public void testSecurityQuestionRecoveryAndPersistence() throws Exception {
+        Path tempFile = Files.createTempFile("cc-recovery-", ".db");
+        try {
+            AuthManager first = new AuthManager(tempFile);
+            assertTrue("registration with security question should succeed",
+                    first.register("rec_user", "OldPass!1", "What was the name of your first pet?", "Fluffy"));
+            assertEquals("recovery question should be retrievable",
+                    "What was the name of your first pet?", first.getRecoveryQuestion("rec_user"));
+
+            // Case-insensitive and trimmed account recovery
+            List<String> matches = first.recoverAccountUsernames("  what was the name of your first pet? ", "  fluffy ");
+            assertEquals("should find exactly one matching account", 1, matches.size());
+            assertEquals("matched username should be rec_user", "rec_user", matches.get(0));
+
+            // Wrong answer rejected
+            assertFalse("wrong security answer must fail password reset",
+                    first.recoverPassword("rec_user", "WrongPet", "NewPass!2"));
+
+            // Correct answer resets password and clears old sessions
+            String oldSid = first.login("rec_user", "OldPass!1");
+            assertNotNull("old password works before reset", oldSid);
+            assertTrue("correct security answer should reset password",
+                    first.recoverPassword("rec_user", "FLUFFY", "NewPass!2"));
+            assertNull("old session must be invalidated after password reset", first.getUsername(oldSid));
+            assertNull("old password must no longer work", first.login("rec_user", "OldPass!1"));
+            assertNotNull("new password must work", first.login("rec_user", "NewPass!2"));
+
+            // Reload from disk and verify legacy upgrade via setRecoveryQuestion
+            AuthManager reloaded = new AuthManager(tempFile);
+            assertEquals("persisted security question should survive restart",
+                    "What was the name of your first pet?", reloaded.getRecoveryQuestion("rec_user"));
+            assertNotNull("reset password should survive restart", reloaded.login("rec_user", "NewPass!2"));
+
+            assertTrue("legacy user without recovery question can register",
+                    reloaded.register("legacy_rec", "Pass1234"));
+            assertNull("legacy user initially has no question", reloaded.getRecoveryQuestion("legacy_rec"));
+            String legacySid = reloaded.login("legacy_rec", "Pass1234");
+            assertTrue("logged-in user can add a security question",
+                    reloaded.setRecoveryQuestion(legacySid, "What city were you born in?", "Chennai"));
+
+            AuthManager afterUpdate = new AuthManager(tempFile);
+            assertEquals("updated security question should persist",
+                    "What city were you born in?", afterUpdate.getRecoveryQuestion("legacy_rec"));
+            assertTrue("newly added security question enables password recovery",
+                    afterUpdate.recoverPassword("legacy_rec", "chennai", "ResetPass99"));
+            assertNotNull("recovered password works after reload", afterUpdate.login("legacy_rec", "ResetPass99"));
+        } finally {
+            Files.deleteIfExists(tempFile);
+        }
     }
 }

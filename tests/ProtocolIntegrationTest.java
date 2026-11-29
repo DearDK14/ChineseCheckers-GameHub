@@ -539,6 +539,41 @@ public class ProtocolIntegrationTest {
             String rematchStarted = awaitQueuePrefix(wsInbox, "GAME_STARTED|" + webRoomId + "|15");
             assertEquals("REMATCH should restart game with same room and timer", "GAME_STARTED|" + webRoomId + "|15", rematchStarted);
 
+            // Account & password recovery over WebSocket
+            ws2.sendText("REGISTER|rec_web|InitPass1|What city were you born in?|Chennai", true).get(3, TimeUnit.SECONDS);
+            assertEquals("Recovery registration should succeed", "REGISTER_SUCCESS",
+                    awaitQueuePrefix(ws2Inbox, "REGISTER_SUCCESS"));
+
+            ws2.sendText("GET_RECOVERY_QUESTION|rec_web", true).get(3, TimeUnit.SECONDS);
+            assertEquals("Should receive saved security question",
+                    "RECOVERY_QUESTION|rec_web|What city were you born in?",
+                    awaitQueuePrefix(ws2Inbox, "RECOVERY_QUESTION|rec_web|"));
+
+            ws2.sendText("RECOVER_ACCOUNT|What city were you born in?|chennai", true).get(3, TimeUnit.SECONDS);
+            assertEquals("Should recover username via question and answer",
+                    "RECOVER_ACCOUNT_SUCCESS|rec_web",
+                    awaitQueuePrefix(ws2Inbox, "RECOVER_ACCOUNT_SUCCESS|"));
+
+            ws2.sendText("RECOVER_PASSWORD|rec_web|wrong|NextPass2", true).get(3, TimeUnit.SECONDS);
+            assertTrue("Wrong security answer should fail reset",
+                    awaitQueuePrefix(ws2Inbox, "RECOVER_PASSWORD_FAILED|") != null);
+
+            ws2.sendText("RECOVER_PASSWORD|rec_web|CHENNAI|NextPass2", true).get(3, TimeUnit.SECONDS);
+            assertEquals("Correct security answer should reset password",
+                    "RECOVER_PASSWORD_SUCCESS|rec_web",
+                    awaitQueuePrefix(ws2Inbox, "RECOVER_PASSWORD_SUCCESS|"));
+
+            ws2.sendText("LOGOUT", true).get(3, TimeUnit.SECONDS);
+            awaitQueuePrefix(ws2Inbox, "LOGOUT_SUCCESS");
+            ws2.sendText("LOGIN|rec_web|NextPass2", true).get(3, TimeUnit.SECONDS);
+            String recLoginOk = awaitQueuePrefix(ws2Inbox, "LOGIN_SUCCESS");
+            assertTrue("Should log in with newly recovered password", recLoginOk != null && recLoginOk.contains("rec_web"));
+
+            ws2.sendText("SET_RECOVERY|What is your favorite food?|Dosa", true).get(3, TimeUnit.SECONDS);
+            assertEquals("Logged-in user should update recovery question",
+                    "SET_RECOVERY_SUCCESS|What is your favorite food?",
+                    awaitQueuePrefix(ws2Inbox, "SET_RECOVERY_SUCCESS|"));
+
             ws2.sendClose(WebSocket.NORMAL_CLOSURE, "done").get(3, TimeUnit.SECONDS);
             ws.sendClose(WebSocket.NORMAL_CLOSURE, "done").get(3, TimeUnit.SECONDS);
         } finally {

@@ -254,11 +254,23 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
     private JButton loginPanelSubmitBtn;
 
     // ---- Register Screen Components ----
+    private static final String[] SECURITY_QUESTIONS = {
+        "What is your favorite game?",
+        "What was the name of your first pet?",
+        "What city were you born in?",
+        "What is your favorite food?",
+        "What is your childhood nickname?",
+        "Custom question..."
+    };
     private final JTextField regUserField = new JTextField(14);
     private final JPasswordField regPassField = new JPasswordField(14);
     private final JPasswordField regConfirmPassField = new JPasswordField(14);
+    private final JComboBox<String> regQuestionBox = new JComboBox<>(SECURITY_QUESTIONS);
+    private final JTextField regCustomQuestionField = new JTextField(14);
+    private final JTextField regAnswerField = new JTextField(14);
     private final JLabel regErrorLabel = new JLabel(" ");
     private JButton regPanelSubmitBtn;
+    private java.util.function.Consumer<String[]> activeRecoveryHandler;
 
     // ---- Auth Screen (Legacy / Shared) ----
     private final JTextField usernameField = new JTextField(14);
@@ -5797,8 +5809,8 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         boolean isLoggedIn = (myUsername != null && !myUsername.isBlank());
 
         if (isLoggedIn) {
-            card.setPreferredSize(new Dimension(460, 520));
-            card.setMaximumSize(new Dimension(480, 540));
+            card.setPreferredSize(new Dimension(460, 565));
+            card.setMaximumSize(new Dimension(480, 585));
             card.setBorder(BorderFactory.createEmptyBorder(20, 28, 18, 28));
 
             JLabel titleLbl = new JLabel("PLAYER ID CARD");
@@ -5861,6 +5873,12 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
             card.add(Box.createVerticalStrut(10));
 
+            JButton setRecBtn = createGameButton("🛟   SECURITY QUESTION", CANDY_CYAN, CYAN_HOVER, 260, 40);
+            setRecBtn.addActionListener(e -> showSetRecoveryQuestionDialog());
+            card.add(setRecBtn);
+
+            card.add(Box.createVerticalStrut(10));
+
             JButton logoutBtn = createGameButton("🚪   LOG OUT / SWITCH ID", CANDY_RED, RED_HOVER, 260, 42);
             logoutBtn.addActionListener(e -> {
                 handleLogoutAction();
@@ -5878,9 +5896,9 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             card.add(closeBtn);
 
         } else {
-            card.setPreferredSize(new Dimension(460, 565));
-            card.setMaximumSize(new Dimension(480, 585));
-            card.setBorder(BorderFactory.createEmptyBorder(18, 28, 16, 28));
+            card.setPreferredSize(new Dimension(470, 695));
+            card.setMaximumSize(new Dimension(490, 720));
+            card.setBorder(BorderFactory.createEmptyBorder(16, 28, 14, 28));
 
             JPanel headerRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 0));
             headerRow.setOpaque(false);
@@ -5955,6 +5973,13 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             JButton submitLoginBtn = createGameButton("🔑   LOG IN", CANDY_PURPLE, PURPLE_HOVER, 330, 42);
             loginForm.add(submitLoginBtn);
 
+            loginForm.add(Box.createVerticalStrut(8));
+
+            JButton forgotLoginBtn = createGameButton("🛟   RECOVER ID / PASSWORD", CANDY_YELLOW, YELLOW_HOVER, 330, 36);
+            forgotLoginBtn.setFont(new Font("SansSerif", Font.BOLD, 12));
+            forgotLoginBtn.addActionListener(e -> showRecoveryDialog(dlgLoginUser.getText().trim(), dlgLoginUser));
+            loginForm.add(forgotLoginBtn);
+
             // 2. CREATE ID FORM
             JPanel regForm = new JPanel();
             regForm.setLayout(new BoxLayout(regForm, BoxLayout.Y_AXIS));
@@ -5971,6 +5996,23 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             JPasswordField dlgRegConfirm = new JPasswordField(15);
             ThemedInputField regConfirmInput = new ThemedInputField("🔒", dlgRegConfirm);
             regConfirmInput.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+            JComboBox<String> dlgRegQBox = new JComboBox<>(SECURITY_QUESTIONS);
+            dlgRegQBox.setMaximumSize(new Dimension(330, 32));
+            dlgRegQBox.setAlignmentX(Component.CENTER_ALIGNMENT);
+            JTextField dlgRegCustomQ = new JTextField(15);
+            ThemedInputField regCustomQInput = new ThemedInputField("❓", dlgRegCustomQ);
+            regCustomQInput.setAlignmentX(Component.CENTER_ALIGNMENT);
+            regCustomQInput.setVisible(false);
+            dlgRegQBox.addActionListener(e -> {
+                boolean isCustom = "Custom question...".equals(dlgRegQBox.getSelectedItem());
+                regCustomQInput.setVisible(isCustom);
+                regForm.revalidate();
+                regForm.repaint();
+            });
+            JTextField dlgRegAns = new JTextField(15);
+            ThemedInputField regAnsInput = new ThemedInputField("🔑", dlgRegAns);
+            regAnsInput.setAlignmentX(Component.CENTER_ALIGNMENT);
 
             JPanel regShowRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
             regShowRow.setOpaque(false);
@@ -5991,17 +6033,24 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
             regForm.add(createFieldLabelRow("Username (3-20: A-Z, 0-9, _)", 330));
             regForm.add(regUserInput);
-            regForm.add(Box.createVerticalStrut(6));
+            regForm.add(Box.createVerticalStrut(4));
             regForm.add(createFieldLabelRow("Password (min 4 chars, no '|')", 330));
             regForm.add(regPassInput);
-            regForm.add(Box.createVerticalStrut(6));
+            regForm.add(Box.createVerticalStrut(4));
             regForm.add(createFieldLabelRow("Confirm Password", 330));
             regForm.add(regConfirmInput);
-            regForm.add(Box.createVerticalStrut(4));
+            regForm.add(Box.createVerticalStrut(2));
             regForm.add(regShowRow);
             regForm.add(Box.createVerticalStrut(4));
+            regForm.add(createFieldLabelRow("Security Question (for Recovery)", 330));
+            regForm.add(dlgRegQBox);
+            regForm.add(Box.createVerticalStrut(4));
+            regForm.add(regCustomQInput);
+            regForm.add(createFieldLabelRow("Security Answer (case-insensitive)", 330));
+            regForm.add(regAnsInput);
+            regForm.add(Box.createVerticalStrut(4));
             regForm.add(createInlineAvatarSelectorRow(330));
-            regForm.add(Box.createVerticalStrut(10));
+            regForm.add(Box.createVerticalStrut(8));
 
             JButton submitRegBtn = createGameButton("✨   CREATE ID", CANDY_GREEN, GREEN_HOVER, 330, 42);
             regForm.add(submitRegBtn);
@@ -6081,6 +6130,10 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                 String u = dlgRegUser.getText().trim();
                 String p = new String(dlgRegPass.getPassword());
                 String c = new String(dlgRegConfirm.getPassword());
+                String q = "Custom question...".equals(dlgRegQBox.getSelectedItem())
+                        ? dlgRegCustomQ.getText().trim()
+                        : String.valueOf(dlgRegQBox.getSelectedItem()).trim();
+                String a = dlgRegAns.getText().trim();
                 if (!server.authentication.AuthManager.isValidUsername(u)) {
                     statusMsg.setText("Username must be 3-20 letters, digits, or _.");
                     statusMsg.setForeground(CANDY_RED);
@@ -6101,6 +6154,16 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                     statusMsg.setForeground(CANDY_RED);
                     return;
                 }
+                if (!server.authentication.AuthManager.isValidRecoveryQuestion(q)) {
+                    statusMsg.setText("Security question must be 4-120 chars (no '|').");
+                    statusMsg.setForeground(CANDY_RED);
+                    return;
+                }
+                if (!server.authentication.AuthManager.isValidRecoveryAnswer(a)) {
+                    statusMsg.setText("Security answer must be 2-100 chars (no '|').");
+                    statusMsg.setForeground(CANDY_RED);
+                    return;
+                }
                 submitRegBtn.setEnabled(false);
                 submitRegBtn.setText("CREATING ID...");
                 statusMsg.setText("Creating ID...");
@@ -6109,7 +6172,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                 connectSocketAsync(lastHost, lastPort, () -> {
                     pendingGuestUsername = u;
                     pendingGuestPassword = p;
-                    client.send("REGISTER", u, p);
+                    client.send("REGISTER", u, p, q, a);
                 }, err -> {
                     resetAuthButtons();
                     pendingGuestUsername = null;
@@ -6132,6 +6195,424 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                 activeProfileStatsLabel = null;
             }
         });
+
+        root.add(card);
+        dialog.setContentPane(root);
+        dialog.pack();
+        dialog.setResizable(false);
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+    }
+
+    private void showRecoveryDialog(String prefillUser, JTextField loginTargetField) {
+        JDialog dialog = new JDialog(this, "Account & Password Recovery", true);
+        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        dialog.setLayout(new BorderLayout());
+
+        CandyWorldBackgroundPanel root = new CandyWorldBackgroundPanel(new GridBagLayout());
+        root.setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
+
+        ChineseCheckersCardPanel card = new ChineseCheckersCardPanel();
+        card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
+        card.setPreferredSize(new Dimension(470, 585));
+        card.setMaximumSize(new Dimension(490, 610));
+        card.setBorder(BorderFactory.createEmptyBorder(18, 28, 16, 28));
+
+        JLabel title = new JLabel("ACCOUNT & PASSWORD RECOVERY");
+        title.setFont(new Font("SansSerif", Font.BOLD, 18));
+        title.setForeground(CANDY_PURPLE);
+        title.setAlignmentX(Component.CENTER_ALIGNMENT);
+        card.add(title);
+        card.add(Box.createVerticalStrut(4));
+
+        JLabel sub = new JLabel("Answer your security question to reset password or find your ID");
+        sub.setFont(new Font("SansSerif", Font.PLAIN, 12));
+        sub.setForeground(MUTED);
+        sub.setAlignmentX(Component.CENTER_ALIGNMENT);
+        card.add(sub);
+        card.add(Box.createVerticalStrut(10));
+
+        final boolean[] resetTabSelected = { true };
+        JPanel tabRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 0));
+        tabRow.setOpaque(false);
+        JButton resetTabBtn = createAuthTabButton("🔒  RESET PASSWORD", CANDY_PURPLE, () -> resetTabSelected[0]);
+        JButton acctTabBtn = createAuthTabButton("👤  RECOVER ACCOUNT", CANDY_YELLOW, () -> !resetTabSelected[0]);
+        tabRow.add(resetTabBtn);
+        tabRow.add(acctTabBtn);
+        card.add(tabRow);
+        card.add(Box.createVerticalStrut(10));
+
+        JPanel container = new JPanel(new CardLayout());
+        container.setOpaque(false);
+
+        // --- Tab 1: Reset Password ---
+        JPanel passPanel = new JPanel();
+        passPanel.setLayout(new BoxLayout(passPanel, BoxLayout.Y_AXIS));
+        passPanel.setOpaque(false);
+
+        JTextField userField = new JTextField(prefillUser != null ? prefillUser : "", 15);
+        ThemedInputField userInput = new ThemedInputField("👤", userField);
+        userInput.setAlignmentX(Component.CENTER_ALIGNMENT);
+        JButton askBtn = createGameButton("🔍   GET SECURITY QUESTION", CANDY_CYAN, CYAN_HOVER, 330, 36);
+
+        JLabel questionBox = new JLabel("Question: (enter username and click above)", SwingConstants.CENTER);
+        questionBox.setFont(new Font("SansSerif", Font.BOLD, 12));
+        questionBox.setForeground(TEXT);
+        questionBox.setAlignmentX(Component.CENTER_ALIGNMENT);
+        questionBox.setMaximumSize(new Dimension(340, 34));
+
+        JTextField ansField = new JTextField(15);
+        ThemedInputField ansInput = new ThemedInputField("🔑", ansField);
+        ansInput.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JPasswordField newPassField = new JPasswordField(15);
+        ThemedInputField newPassInput = new ThemedInputField("🔒", newPassField);
+        newPassInput.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JPasswordField confirmNewField = new JPasswordField(15);
+        ThemedInputField confirmNewInput = new ThemedInputField("🔒", confirmNewField);
+        confirmNewInput.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JButton resetBtn = createGameButton("🔒   RESET PASSWORD", CANDY_GREEN, GREEN_HOVER, 330, 40);
+        resetBtn.setEnabled(false);
+
+        passPanel.add(createFieldLabelRow("Username", 330));
+        passPanel.add(userInput);
+        passPanel.add(Box.createVerticalStrut(6));
+        passPanel.add(askBtn);
+        passPanel.add(Box.createVerticalStrut(6));
+        passPanel.add(questionBox);
+        passPanel.add(Box.createVerticalStrut(4));
+        passPanel.add(createFieldLabelRow("Security Answer", 330));
+        passPanel.add(ansInput);
+        passPanel.add(Box.createVerticalStrut(4));
+        passPanel.add(createFieldLabelRow("New Password (min 4 chars)", 330));
+        passPanel.add(newPassInput);
+        passPanel.add(Box.createVerticalStrut(4));
+        passPanel.add(createFieldLabelRow("Confirm New Password", 330));
+        passPanel.add(confirmNewInput);
+        passPanel.add(Box.createVerticalStrut(10));
+        passPanel.add(resetBtn);
+
+        // --- Tab 2: Recover Account (Find Username) ---
+        JPanel acctPanel = new JPanel();
+        acctPanel.setLayout(new BoxLayout(acctPanel, BoxLayout.Y_AXIS));
+        acctPanel.setOpaque(false);
+
+        JComboBox<String> qBox = new JComboBox<>(SECURITY_QUESTIONS);
+        qBox.setMaximumSize(new Dimension(330, 32));
+        qBox.setAlignmentX(Component.CENTER_ALIGNMENT);
+        JTextField customQField = new JTextField(15);
+        ThemedInputField customQInput = new ThemedInputField("❓", customQField);
+        customQInput.setAlignmentX(Component.CENTER_ALIGNMENT);
+        customQInput.setVisible(false);
+        qBox.addActionListener(e -> {
+            customQInput.setVisible("Custom question...".equals(qBox.getSelectedItem()));
+            acctPanel.revalidate();
+            acctPanel.repaint();
+        });
+
+        JTextField acctAnsField = new JTextField(15);
+        ThemedInputField acctAnsInput = new ThemedInputField("🔑", acctAnsField);
+        acctAnsInput.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JButton findAcctBtn = createGameButton("🔎   RECOVER ACCOUNT", CANDY_YELLOW, YELLOW_HOVER, 330, 40);
+        JLabel foundUserLbl = new JLabel(" ", SwingConstants.CENTER);
+        foundUserLbl.setFont(new Font("SansSerif", Font.BOLD, 14));
+        foundUserLbl.setForeground(CANDY_GREEN);
+        foundUserLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JButton useRecoveredBtn = createGameButton("🔑   USE THIS ID TO LOG IN", CANDY_PURPLE, PURPLE_HOVER, 330, 36);
+        useRecoveredBtn.setVisible(false);
+
+        acctPanel.add(createFieldLabelRow("Security Question You Set", 330));
+        acctPanel.add(qBox);
+        acctPanel.add(Box.createVerticalStrut(4));
+        acctPanel.add(customQInput);
+        acctPanel.add(createFieldLabelRow("Security Answer", 330));
+        acctPanel.add(acctAnsInput);
+        acctPanel.add(Box.createVerticalStrut(12));
+        acctPanel.add(findAcctBtn);
+        acctPanel.add(Box.createVerticalStrut(12));
+        acctPanel.add(foundUserLbl);
+        acctPanel.add(Box.createVerticalStrut(8));
+        acctPanel.add(useRecoveredBtn);
+
+        container.add(passPanel, "PASS");
+        container.add(acctPanel, "ACCT");
+        card.add(container);
+
+        JLabel statusLbl = new JLabel(" ");
+        statusLbl.setFont(new Font("SansSerif", Font.BOLD, 12));
+        statusLbl.setForeground(CANDY_RED);
+        statusLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
+        card.add(Box.createVerticalStrut(8));
+        card.add(statusLbl);
+
+        card.add(Box.createVerticalStrut(6));
+        JButton closeBtn = createGameButton("✕   CLOSE", SECONDARY_BTN, SECONDARY_BTN_HOVER, 330, 34);
+        closeBtn.addActionListener(e -> dialog.dispose());
+        card.add(closeBtn);
+
+        CardLayout cl = (CardLayout) container.getLayout();
+        resetTabBtn.addActionListener(e -> {
+            resetTabSelected[0] = true;
+            cl.show(container, "PASS");
+            statusLbl.setText(" ");
+            tabRow.repaint();
+        });
+        acctTabBtn.addActionListener(e -> {
+            resetTabSelected[0] = false;
+            cl.show(container, "ACCT");
+            statusLbl.setText(" ");
+            tabRow.repaint();
+        });
+
+        final String[] recoveredUserHolder = { null };
+        activeRecoveryHandler = parts -> {
+            String c = parts[0].toUpperCase();
+            switch (c) {
+                case "RECOVERY_QUESTION":
+                    userField.setText(arg(parts, 1));
+                    questionBox.setText("<html><body style='width:290px;text-align:center'>Q: " + arg(parts, 2) + "</body></html>");
+                    resetBtn.setEnabled(true);
+                    statusLbl.setForeground(CANDY_CYAN);
+                    statusLbl.setText("Answer the question and set a new password.");
+                    break;
+                case "RECOVERY_QUESTION_FAILED":
+                    resetBtn.setEnabled(false);
+                    statusLbl.setForeground(CANDY_RED);
+                    statusLbl.setText(arg(parts, 1));
+                    break;
+                case "RECOVER_PASSWORD_SUCCESS": {
+                    String u = arg(parts, 1);
+                    if (loginTargetField != null) loginTargetField.setText(u);
+                    loginUserField.setText(u);
+                    statusLbl.setForeground(CANDY_GREEN);
+                    statusLbl.setText("✓ Password updated for @" + u + "! You can log in now.");
+                    JOptionPane.showMessageDialog(dialog, "Password updated for @" + u + "!\nYou can now log in with your new password.", "Password Recovered", JOptionPane.INFORMATION_MESSAGE);
+                    dialog.dispose();
+                    break;
+                }
+                case "RECOVER_PASSWORD_FAILED":
+                    statusLbl.setForeground(CANDY_RED);
+                    statusLbl.setText(arg(parts, 1));
+                    break;
+                case "RECOVER_ACCOUNT_SUCCESS": {
+                    String raw = arg(parts, 1);
+                    String first = raw.contains(",") ? raw.substring(0, raw.indexOf(',')) : raw;
+                    recoveredUserHolder[0] = first;
+                    foundUserLbl.setText("Found Account: @" + raw.replace(",", ", @"));
+                    useRecoveredBtn.setVisible(true);
+                    statusLbl.setForeground(CANDY_GREEN);
+                    statusLbl.setText("✓ Account recovered!");
+                    break;
+                }
+                case "RECOVER_ACCOUNT_FAILED":
+                    useRecoveredBtn.setVisible(false);
+                    foundUserLbl.setText(" ");
+                    statusLbl.setForeground(CANDY_RED);
+                    statusLbl.setText(arg(parts, 1));
+                    break;
+                default:
+                    break;
+            }
+        };
+
+        askBtn.addActionListener(e -> {
+            String u = userField.getText().trim();
+            if (u.isEmpty()) {
+                statusLbl.setForeground(CANDY_RED);
+                statusLbl.setText("Enter your username first.");
+                return;
+            }
+            statusLbl.setForeground(CANDY_CYAN);
+            statusLbl.setText("Fetching security question...");
+            connectSocketAsync(lastHost, lastPort, () -> client.send("GET_RECOVERY_QUESTION", u), err -> {
+                statusLbl.setForeground(CANDY_RED);
+                statusLbl.setText("Server offline at " + lastHost + ":" + lastPort);
+            });
+        });
+
+        resetBtn.addActionListener(e -> {
+            String u = userField.getText().trim();
+            String a = ansField.getText().trim();
+            String np = new String(newPassField.getPassword());
+            String cp = new String(confirmNewField.getPassword());
+            if (!server.authentication.AuthManager.isValidRecoveryAnswer(a)) {
+                statusLbl.setForeground(CANDY_RED);
+                statusLbl.setText("Enter your security answer.");
+                return;
+            }
+            if (!server.authentication.AuthManager.isValidPassword(np)) {
+                statusLbl.setForeground(CANDY_RED);
+                statusLbl.setText("New password must be 4+ chars (no '|').");
+                return;
+            }
+            if (!np.equals(cp)) {
+                statusLbl.setForeground(CANDY_RED);
+                statusLbl.setText("New passwords do not match.");
+                return;
+            }
+            statusLbl.setForeground(CANDY_CYAN);
+            statusLbl.setText("Resetting password...");
+            connectSocketAsync(lastHost, lastPort, () -> client.send("RECOVER_PASSWORD", u, a, np), err -> {
+                statusLbl.setForeground(CANDY_RED);
+                statusLbl.setText("Server offline.");
+            });
+        });
+
+        findAcctBtn.addActionListener(e -> {
+            String q = "Custom question...".equals(qBox.getSelectedItem())
+                    ? customQField.getText().trim()
+                    : String.valueOf(qBox.getSelectedItem()).trim();
+            String a = acctAnsField.getText().trim();
+            if (!server.authentication.AuthManager.isValidRecoveryQuestion(q)
+                    || !server.authentication.AuthManager.isValidRecoveryAnswer(a)) {
+                statusLbl.setForeground(CANDY_RED);
+                statusLbl.setText("Enter a valid security question and answer.");
+                return;
+            }
+            statusLbl.setForeground(CANDY_CYAN);
+            statusLbl.setText("Searching matching account...");
+            connectSocketAsync(lastHost, lastPort, () -> client.send("RECOVER_ACCOUNT", q, a), err -> {
+                statusLbl.setForeground(CANDY_RED);
+                statusLbl.setText("Server offline.");
+            });
+        });
+
+        useRecoveredBtn.addActionListener(e -> {
+            if (recoveredUserHolder[0] != null) {
+                if (loginTargetField != null) loginTargetField.setText(recoveredUserHolder[0]);
+                loginUserField.setText(recoveredUserHolder[0]);
+            }
+            dialog.dispose();
+        });
+
+        dialog.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosed(WindowEvent e) {
+                activeRecoveryHandler = null;
+            }
+        });
+
+        root.add(card);
+        dialog.setContentPane(root);
+        dialog.pack();
+        dialog.setResizable(false);
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+    }
+
+    private void showSetRecoveryQuestionDialog() {
+        if (myUsername == null || myUsername.isBlank()) return;
+        JDialog dialog = new JDialog(this, "Set Security Question", true);
+        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        dialog.setLayout(new BorderLayout());
+
+        CandyWorldBackgroundPanel root = new CandyWorldBackgroundPanel(new GridBagLayout());
+        root.setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
+
+        ChineseCheckersCardPanel card = new ChineseCheckersCardPanel();
+        card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
+        card.setPreferredSize(new Dimension(440, 360));
+        card.setMaximumSize(new Dimension(460, 380));
+        card.setBorder(BorderFactory.createEmptyBorder(18, 26, 16, 26));
+
+        JLabel title = new JLabel("SECURITY QUESTION");
+        title.setFont(new Font("SansSerif", Font.BOLD, 18));
+        title.setForeground(CANDY_PURPLE);
+        title.setAlignmentX(Component.CENTER_ALIGNMENT);
+        card.add(title);
+        card.add(Box.createVerticalStrut(6));
+
+        JLabel currentLbl = new JLabel("Checking current question...", SwingConstants.CENTER);
+        currentLbl.setFont(new Font("SansSerif", Font.PLAIN, 12));
+        currentLbl.setForeground(MUTED);
+        currentLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
+        card.add(currentLbl);
+        card.add(Box.createVerticalStrut(10));
+
+        JComboBox<String> qBox = new JComboBox<>(SECURITY_QUESTIONS);
+        qBox.setMaximumSize(new Dimension(330, 32));
+        qBox.setAlignmentX(Component.CENTER_ALIGNMENT);
+        JTextField customQField = new JTextField(15);
+        ThemedInputField customQInput = new ThemedInputField("❓", customQField);
+        customQInput.setAlignmentX(Component.CENTER_ALIGNMENT);
+        customQInput.setVisible(false);
+        qBox.addActionListener(e -> {
+            customQInput.setVisible("Custom question...".equals(qBox.getSelectedItem()));
+            card.revalidate();
+            card.repaint();
+        });
+
+        JTextField ansField = new JTextField(15);
+        ThemedInputField ansInput = new ThemedInputField("🔑", ansField);
+        ansInput.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JLabel msgLbl = new JLabel(" ");
+        msgLbl.setFont(new Font("SansSerif", Font.BOLD, 12));
+        msgLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        JButton saveBtn = createGameButton("💾   SAVE QUESTION", CANDY_GREEN, GREEN_HOVER, 330, 40);
+        JButton closeBtn = createGameButton("✕   CLOSE", SECONDARY_BTN, SECONDARY_BTN_HOVER, 330, 34);
+        closeBtn.addActionListener(e -> dialog.dispose());
+
+        card.add(qBox);
+        card.add(Box.createVerticalStrut(6));
+        card.add(customQInput);
+        card.add(createFieldLabelRow("Security Answer (case-insensitive)", 330));
+        card.add(ansInput);
+        card.add(Box.createVerticalStrut(8));
+        card.add(msgLbl);
+        card.add(Box.createVerticalStrut(8));
+        card.add(saveBtn);
+        card.add(Box.createVerticalStrut(6));
+        card.add(closeBtn);
+
+        activeRecoveryHandler = parts -> {
+            String c = parts[0].toUpperCase();
+            if ("RECOVERY_QUESTION".equals(c)) {
+                currentLbl.setText("Current: " + arg(parts, 2));
+            } else if ("RECOVERY_QUESTION_FAILED".equals(c)) {
+                currentLbl.setText("No recovery question set yet.");
+            } else if ("SET_RECOVERY_SUCCESS".equals(c)) {
+                msgLbl.setForeground(CANDY_GREEN);
+                msgLbl.setText("✓ Security question saved!");
+                currentLbl.setText("Current: " + arg(parts, 1));
+                ansField.setText("");
+            } else if ("SET_RECOVERY_FAILED".equals(c)) {
+                msgLbl.setForeground(CANDY_RED);
+                msgLbl.setText(arg(parts, 1));
+            }
+        };
+
+        saveBtn.addActionListener(e -> {
+            String q = "Custom question...".equals(qBox.getSelectedItem())
+                    ? customQField.getText().trim()
+                    : String.valueOf(qBox.getSelectedItem()).trim();
+            String a = ansField.getText().trim();
+            if (!server.authentication.AuthManager.isValidRecoveryQuestion(q)
+                    || !server.authentication.AuthManager.isValidRecoveryAnswer(a)) {
+                msgLbl.setForeground(CANDY_RED);
+                msgLbl.setText("Question (4+ chars) & answer (2+ chars) required.");
+                return;
+            }
+            if (client != null && client.isConnected()) {
+                client.send("SET_RECOVERY", q, a);
+            }
+        });
+
+        dialog.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosed(WindowEvent e) {
+                activeRecoveryHandler = null;
+            }
+        });
+
+        if (client != null && client.isConnected()) {
+            client.send("GET_RECOVERY_QUESTION", myUsername);
+        }
 
         root.add(card);
         dialog.setContentPane(root);
@@ -6605,7 +7086,16 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
         card.add(Box.createVerticalStrut(10));
 
-        // 7. CREATE ACCOUNT BUTTON
+        // 7. RECOVER ACCOUNT / PASSWORD BUTTON
+        JButton forgotBtn = createGameButton("🛟   FORGOT PASSWORD / RECOVER ID", CANDY_YELLOW, YELLOW_HOVER, 330, 38);
+        forgotBtn.setFont(new Font("SansSerif", Font.BOLD, 12));
+        forgotBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
+        forgotBtn.addActionListener(e -> showRecoveryDialog(loginUserField.getText().trim(), loginUserField));
+        card.add(forgotBtn);
+
+        card.add(Box.createVerticalStrut(10));
+
+        // 8. CREATE ACCOUNT BUTTON
         JButton registerButton = createGameButton("📝   CREATE NEW ACCOUNT", CANDY_PINK, PINK_HOVER, 330, 42);
         registerButton.setFont(new Font("SansSerif", Font.BOLD, 14));
         registerButton.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -6653,9 +7143,9 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
 
         ChineseCheckersCardPanel card = new ChineseCheckersCardPanel();
         card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.setPreferredSize(new Dimension(430, 615));
-        card.setMaximumSize(new Dimension(450, 635));
-        card.setBorder(BorderFactory.createEmptyBorder(20, 36, 20, 36));
+        card.setPreferredSize(new Dimension(450, 725));
+        card.setMaximumSize(new Dimension(470, 750));
+        card.setBorder(BorderFactory.createEmptyBorder(16, 36, 16, 36));
 
         // 1. Title & Subtitle
         JLabel title = new JLabel("CREATE ACCOUNT");
@@ -6724,6 +7214,30 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         });
         checkRow.add(showPass);
         card.add(checkRow);
+
+        card.add(Box.createVerticalStrut(4));
+
+        // 6B. Security Question & Answer
+        card.add(createFieldLabelRow("Security Question (for Recovery)", 340));
+        regQuestionBox.setMaximumSize(new Dimension(340, 32));
+        regQuestionBox.setAlignmentX(Component.CENTER_ALIGNMENT);
+        card.add(regQuestionBox);
+
+        ThemedInputField regCustomQInput = new ThemedInputField("❓", regCustomQuestionField);
+        regCustomQInput.setAlignmentX(Component.CENTER_ALIGNMENT);
+        regCustomQInput.setVisible(false);
+        regQuestionBox.addActionListener(e -> {
+            regCustomQInput.setVisible("Custom question...".equals(regQuestionBox.getSelectedItem()));
+            card.revalidate();
+            card.repaint();
+        });
+        card.add(Box.createVerticalStrut(4));
+        card.add(regCustomQInput);
+
+        card.add(createFieldLabelRow("Security Answer (case-insensitive)", 340));
+        ThemedInputField regAnsInput = new ThemedInputField("🔑", regAnswerField);
+        regAnsInput.setAlignmentX(Component.CENTER_ALIGNMENT);
+        card.add(regAnsInput);
 
         card.add(Box.createVerticalStrut(4));
 
@@ -7986,6 +8500,10 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         String user = regUserField.getText().trim();
         String pass = new String(regPassField.getPassword());
         String confirm = new String(regConfirmPassField.getPassword());
+        String secQ = "Custom question...".equals(regQuestionBox.getSelectedItem())
+                ? regCustomQuestionField.getText().trim()
+                : String.valueOf(regQuestionBox.getSelectedItem()).trim();
+        String secA = regAnswerField.getText().trim();
 
         regErrorLabel.setForeground(CANDY_RED);
         if (user.isEmpty()) {
@@ -8012,6 +8530,14 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
             regErrorLabel.setText("Passwords do not match.");
             return;
         }
+        if (!server.authentication.AuthManager.isValidRecoveryQuestion(secQ)) {
+            regErrorLabel.setText("Security question must be 4-120 chars (no '|').");
+            return;
+        }
+        if (!server.authentication.AuthManager.isValidRecoveryAnswer(secA)) {
+            regErrorLabel.setText("Security answer must be 2-100 chars (no '|').");
+            return;
+        }
 
         if (regPanelSubmitBtn != null) {
             regPanelSubmitBtn.setEnabled(false);
@@ -8020,7 +8546,7 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
         regErrorLabel.setForeground(CANDY_CYAN);
         regErrorLabel.setText("Connecting & Registering...");
         connectSocketAsync(lastHost, lastPort, () -> {
-            client.send("REGISTER", user, pass);
+            client.send("REGISTER", user, pass, secQ, secA);
         }, error -> {
             resetAuthButtons();
             regErrorLabel.setForeground(CANDY_RED);
@@ -8249,6 +8775,19 @@ public class ChineseCheckersClient extends JFrame implements ServerListener {
                 cleanupActiveGame();
                 setStatus("Logged out.");
                 cardLayout.show(cards, MAIN_MENU);
+                break;
+
+            case "RECOVERY_QUESTION":
+            case "RECOVERY_QUESTION_FAILED":
+            case "RECOVER_PASSWORD_SUCCESS":
+            case "RECOVER_PASSWORD_FAILED":
+            case "RECOVER_ACCOUNT_SUCCESS":
+            case "RECOVER_ACCOUNT_FAILED":
+            case "SET_RECOVERY_SUCCESS":
+            case "SET_RECOVERY_FAILED":
+                if (activeRecoveryHandler != null) {
+                    activeRecoveryHandler.accept(parts);
+                }
                 break;
 
             case "RESUME_SUCCESS":

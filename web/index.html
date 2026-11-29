@@ -303,9 +303,10 @@
         <h2 class="card-title">PLAYER ID &amp; ACCOUNT</h2>
         <p id="auth-guest-subtitle" class="card-sub">Playing as Guest</p>
 
-        <div class="tab-row">
+        <div class="tab-row tab-row-3">
           <button id="tab-login" class="tab-pill active-azure">🔑 LOG IN</button>
           <button id="tab-register" class="tab-pill">✨ CREATE ID</button>
+          <button id="tab-recover" class="tab-pill">🛟 RECOVER</button>
         </div>
 
         <form id="form-login" class="auth-form">
@@ -315,6 +316,7 @@
           <input id="login-pass" type="password" class="water-input" autocomplete="current-password" />
           <label class="check-row"><input id="login-show-pass" type="checkbox" /> Show Password</label>
           <button id="btn-submit-login" type="submit" class="btn btn-azure full">🔑 LOG IN</button>
+          <button id="btn-forgot-link" type="button" class="link-btn">Forgot Username or Password?</button>
         </form>
 
         <form id="form-register" class="auth-form hidden">
@@ -325,6 +327,18 @@
           <label class="field-label">Confirm Password</label>
           <input id="reg-confirm" type="password" class="water-input" autocomplete="new-password" />
           <label class="check-row"><input id="reg-show-pass" type="checkbox" /> Show Password</label>
+          <label class="field-label">Security Question (for account &amp; password recovery)</label>
+          <select id="reg-sec-q-select" class="water-input">
+            <option value="What is your favorite game?">What is your favorite game?</option>
+            <option value="What was the name of your first pet?">What was the name of your first pet?</option>
+            <option value="What city were you born in?">What city were you born in?</option>
+            <option value="What is your favorite food?">What is your favorite food?</option>
+            <option value="What is your childhood nickname?">What is your childhood nickname?</option>
+            <option value="__custom__">Custom question...</option>
+          </select>
+          <input id="reg-sec-q-custom" type="text" maxlength="120" class="water-input hidden" style="margin-top:6px;" placeholder="Enter your custom security question..." />
+          <label class="field-label">Security Answer (case-insensitive)</label>
+          <input id="reg-sec-answer" type="text" maxlength="100" class="water-input" placeholder="Answer used to recover your ID/password..." autocomplete="off" />
           <div class="avatar-picker-row">
             <span class="field-label inline">Avatar DP:</span>
             <button type="button" class="dp-choice active" data-dp="BOY"><span class="dp-mini" data-dp-icon="BOY"></span> Boy DP</button>
@@ -332,6 +346,56 @@
           </div>
           <button id="btn-submit-reg" type="submit" class="btn btn-green full">✨ CREATE ID</button>
         </form>
+
+        <div id="panel-recover" class="hidden">
+          <div class="recovery-sub-tabs">
+            <button id="subtab-rec-pass" type="button" class="tab-pill active-azure">🔒 Reset Password</button>
+            <button id="subtab-rec-acct" type="button" class="tab-pill">👤 Recover Account</button>
+          </div>
+
+          <form id="form-recover-pass" class="auth-form">
+            <label class="field-label">Username</label>
+            <div class="join-code-row">
+              <input id="rec-pass-user" type="text" class="water-input" placeholder="Enter your username..." autocomplete="username" />
+              <button id="btn-rec-get-q" type="button" class="btn btn-cyan btn-sm">Ask Question</button>
+            </div>
+            <div id="rec-pass-step2" class="hidden">
+              <div class="field-label">Security Question</div>
+              <div id="rec-pass-question-text" class="recovery-q-box"></div>
+              <label class="field-label">Your Answer</label>
+              <input id="rec-pass-answer" type="text" maxlength="100" class="water-input" placeholder="Enter your security answer..." autocomplete="off" />
+              <label class="field-label">New Password (min 4 chars, no '|')</label>
+              <input id="rec-pass-new" type="password" class="water-input" autocomplete="new-password" />
+              <label class="field-label">Confirm New Password</label>
+              <input id="rec-pass-confirm" type="password" class="water-input" autocomplete="new-password" />
+              <label class="check-row"><input id="rec-show-pass" type="checkbox" /> Show Password</label>
+              <button id="btn-submit-rec-pass" type="submit" class="btn btn-gold full">🔒 RESET PASSWORD</button>
+            </div>
+          </form>
+
+          <form id="form-recover-acct" class="auth-form hidden">
+            <label class="field-label">Security Question You Set</label>
+            <select id="rec-acct-q-select" class="water-input">
+              <option value="What is your favorite game?">What is your favorite game?</option>
+              <option value="What was the name of your first pet?">What was the name of your first pet?</option>
+              <option value="What city were you born in?">What city were you born in?</option>
+              <option value="What is your favorite food?">What is your favorite food?</option>
+              <option value="What is your childhood nickname?">What is your childhood nickname?</option>
+              <option value="__custom__">Custom question...</option>
+            </select>
+            <input id="rec-acct-q-custom" type="text" maxlength="120" class="water-input hidden" style="margin-top:6px;" placeholder="Enter your custom security question..." />
+            <label class="field-label">Security Answer</label>
+            <input id="rec-acct-answer" type="text" maxlength="100" class="water-input" placeholder="Enter your security answer..." autocomplete="off" />
+            <button id="btn-submit-rec-acct" type="submit" class="btn btn-gold full mt-10">🔎 RECOVER ACCOUNT</button>
+            <div id="rec-acct-result" class="recovery-q-box hidden">
+              <div id="rec-acct-found-text"></div>
+              <div class="btn-row-2 mt-10">
+                <button id="btn-rec-use-login" type="button" class="btn btn-azure btn-sm">🔑 Log In</button>
+                <button id="btn-rec-use-reset" type="button" class="btn btn-gold btn-sm">🔒 Reset Password</button>
+              </div>
+            </div>
+          </form>
+        </div>
 
         <div id="auth-status-msg" class="status-msg"></div>
         <button id="btn-continue-guest" type="button" class="btn btn-white full">🎮 CONTINUE AS GUEST</button>
@@ -356,6 +420,25 @@
 
         <div id="profile-stats-box" class="stats-summary-box"></div>
         <div id="profile-achievements-box" class="ach-box"></div>
+
+        <div id="profile-recovery-card" class="profile-recovery-card hidden">
+          <div id="profile-recovery-status" style="font-weight:700;">🛡️ Checking recovery question...</div>
+          <button id="btn-toggle-set-rec" type="button" class="btn btn-cyan btn-xs mt-10">🛟 Set / Update Security Question</button>
+          <form id="form-set-recovery" class="auth-form hidden" style="margin-top:8px;">
+            <select id="prof-sec-q-select" class="water-input sm">
+              <option value="What is your favorite game?">What is your favorite game?</option>
+              <option value="What was the name of your first pet?">What was the name of your first pet?</option>
+              <option value="What city were you born in?">What city were you born in?</option>
+              <option value="What is your favorite food?">What is your favorite food?</option>
+              <option value="What is your childhood nickname?">What is your childhood nickname?</option>
+              <option value="__custom__">Custom question...</option>
+            </select>
+            <input id="prof-sec-q-custom" type="text" maxlength="120" class="water-input sm hidden" style="margin-top:6px;" placeholder="Enter custom security question..." />
+            <input id="prof-sec-answer" type="text" maxlength="100" class="water-input sm" style="margin-top:6px;" placeholder="Security answer (min 2 chars)..." autocomplete="off" />
+            <div id="prof-rec-msg" class="status-msg" style="margin:4px 0;"></div>
+            <button id="btn-save-recovery" type="submit" class="btn btn-green btn-sm full">💾 SAVE SECURITY QUESTION</button>
+          </form>
+        </div>
 
         <div class="avatar-picker-row center">
           <button type="button" class="dp-choice" data-dp="BOY"><span class="dp-mini" data-dp-icon="BOY"></span> Boy DP</button>

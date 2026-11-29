@@ -110,11 +110,11 @@ public class ClientHandler implements Runnable {
         }
         String[] parts = message.split("\\|", 4);
         String cmd = parts[0].toUpperCase();
-        if ("LOGIN".equals(cmd) || "REGISTER".equals(cmd)) {
+        if ("LOGIN".equals(cmd) || "REGISTER".equals(cmd) || "RECOVER_PASSWORD".equals(cmd)) {
             String user = parts.length >= 2 ? parts[1] : "";
             return parts[0] + "|" + user + "|***";
         }
-        if ("RESUME".equals(cmd)) {
+        if ("RESUME".equals(cmd) || "SET_RECOVERY".equals(cmd) || "RECOVER_ACCOUNT".equals(cmd)) {
             return parts[0] + "|***";
         }
         return message;
