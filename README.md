@@ -1,79 +1,93 @@
 # GameHub – Chinese Checkers
 
-A TLS-encrypted TCP client/server multiplayer and VS Computer Chinese Checkers game supporting 2–6 players on a true 121-hole star board, featuring Natural Water Swing UI, avatar customization, match statistics, leaderboard rankings, synthesized sound effects, reconnect recovery, and an automated test suite.
+A cross-platform **online multiplayer** and **VS Computer** Chinese Checkers game supporting **2–6 players** on a classic 121-hole star board, featuring both a **responsive Web App** (HTML5 Canvas + WebSocket) and a **Java Swing Desktop Client** (TLS-encrypted TCP), sharing the exact same server, accounts, rooms, and ranked leaderboard.
 
-## Quick start
+## Play Online Now (Live Server)
+
+- **Web Browser (PC & Mobile, no download required):** https://chinesecheckers-gamehub-production.up.railway.app/
+- **Desktop Client (`dist/gamehub-client.jar`):** Connects automatically to `zephyr.proxy.rlwy.net:55486` over TLS.
+
+## Quick Start (Local Build & Run)
+
+Requires **JDK 17+** (verified on JDK 25; includes `javac`, `jar`, `keytool`, and Swing/AWT). Zero external libraries or databases are required.
 
 ### On Windows (CMD / PowerShell)
 ```cmd
-build.bat                           :: compiles, runs the test suite, packages jars into dist\
-java -jar dist\gamehub-server.jar   :: terminal 1 (starts TLS server on port 6000)
-java -jar dist\gamehub-client.jar   :: terminal 2, one per player
+build.bat                           :: compiles, runs all 82 tests, packages jars into dist\
+java -jar dist\gamehub-server.jar   :: starts TLS TCP server (:6000) & Web HTTP/WS gateway (:8080)
+java -jar dist\gamehub-client.jar   :: launches the desktop GUI client
 ```
-`test.bat` runs just the automated test suite without packaging JARs.
+Or open `http://localhost:8080/` in your browser after starting the server. `test.bat` runs only the automated test suite without packaging JARs.
 
 ### On Linux / macOS / Git Bash
 ```bash
-./build.sh                          # compiles, runs the test suite, packages jars into dist/
-java -jar dist/gamehub-server.jar   # terminal 1
-java -jar dist/gamehub-client.jar   # terminal 2, one per player
+./build.sh                          # compiles, runs all 82 tests, packages jars into dist/
+java -jar dist/gamehub-server.jar   # starts TLS TCP server (:6000) & Web HTTP/WS gateway (:8080)
+java -jar dist/gamehub-client.jar   # launches the desktop GUI client
 ```
-`./test.sh` runs just the automated test suite without packaging JARs.
+`./test.sh` runs only the automated test suite without packaging JARs.
 
-Requires **JDK 17+** (includes `keytool` and Swing/AWT). The client is a desktop GUI application and requires a graphical display.
+## Features
+
+- **True 6-Pointed Star Board (121 Holes):** 61-cell central hexagon plus six 10-cell corner triangles. Winning requires moving all 10 of your marbles into the corner directly opposite your starting corner.
+- **Single-Turn Multi-Jumps:** Select any marble to highlight adjacent 1-step hops and complete reachable multi-hop jump chains over any marbles (without removing jumped pieces). Moves animate step-by-step along every intermediate landing hole and advance the turn automatically.
+- **2–6 Player Online & Offline VS Computer:** Play online rooms with custom room names, **Quick Match**, direct **Room Invites**, and **One-Click Rematch**, or play offline against **Easy**, **Medium**, or **Hard** AI opponents.
+- **Turn Timers & Auto-Move:** Configurable **15s (Blitz)**, **30s (Classic)**, and **60s (Relaxed)** per-turn timers; if time runs out, the server automatically executes a legal move (or skips if blocked) so matches never stall.
+- **45-Second Reconnect Grace Window:** Unexpected disconnects hold your session, lobby presence, and match seat for **45 seconds**. Clients reconnect in the background and send `RESUME|<sessionId>` to restore live room and board state seamlessly.
+- **Account & Password Recovery:** Optional **Security Question & Answer** (preset or custom) configured during registration or anytime from your Profile card lets players **Reset Password** or **Recover Forgotten Usernames**.
+- **Guest Auto-Play & Avatar DPs:** Jump straight online with automatic `Guest_XXXXXX` credentials, and pick between **Boy** and **Lady** avatars.
+- **Competitive Stats & Leaderboard:** Persistent **ELO ratings** (`K = 32`), **XP & Levels**, rank tiers (**Bronze**, **Silver**, **Gold**, **Platinum**, **Diamond**), unlocked achievements, and a Top-10 ranked leaderboard (guests excluded).
+- **Polish, Audio & Safety Guards:** Real-time room text chat, **Light & Deep Ocean Dark** themes, synthesized SFX & ambient music, keyboard shortcuts (`H` Hint, `P` Pause, `M` Mute, `T` Theme, `/` Chat, `Esc` Close), first-time tutorial, and active-match **Exit Confirmation** prompts.
 
 ## Multi-Computer / LAN Setup
 
-1. Run `build.bat` (or `./build.sh`) to produce `dist/gamehub-server.jar` and `dist/gamehub-client.jar`.
-2. On the host machine, start the server (`java -jar dist/gamehub-server.jar`) and ensure TCP port `6000` is allowed through the host firewall.
-3. Distribute only `dist/gamehub-client.jar` to other players (do not copy `data/`, `out/`, or `.git/`).
-4. On each client machine, launch `java -jar dist/gamehub-client.jar` — it connects by default to the live online server (`zephyr.proxy.rlwy.net:55486`), or you can open **Settings -> Server & Network** to switch to a local/LAN server and click **SAVE SETTINGS**.
+1. Run `build.bat` (or `./build.sh`) to generate `dist/gamehub-server.jar` and `dist/gamehub-client.jar`.
+2. Start `java -jar dist/gamehub-server.jar` on the host machine and allow TCP ports **`6000`** (desktop clients) and **`8080`** (web browser players) through the firewall.
+3. For browser players on your LAN, open `http://<host-ip>:8080/`.
+4. For desktop players, distribute `dist/gamehub-client.jar` (do not copy `data/`, `out/`, or `.git/`), open **Settings -> Server & Network**, and point it to `<host-ip>:6000`.
 
-## Cloud Hosting 24/7 (Docker PaaS with TCP Proxy)
-
-Because `GameServer` speaks a raw **TLS TCP** socket protocol (not HTTP), deploy the server using the included `Dockerfile`, `railway.json`, or `fly.toml`:
+## Cloud Hosting (Docker PaaS)
 
 ### Option A — Railway (Web Browser URL + Desktop TCP Proxy)
-1. In [Railway](https://railway.com/), click **New Project -> Deploy from GitHub Repo** and select `DearDK14/ChineseCheckers-GameHub` (uses `Dockerfile` & `railway.json`).
-2. Add a **Volume** mounted at `/app/data` so `accounts.db`, `stats.db`, and `server-keystore.p12` persist across redeploys.
-3. **Browser Play (No downloads / `.jar` needed):** Under **Settings -> Networking -> Public Networking**, click **Generate Domain** and target port **`8080`**. Open the generated `https://...up.railway.app` URL in Chrome, Edge, or any mobile browser to play both **VS Computer** and **Online Multiplayer**!
-4. **Desktop Client Play:** Under **Settings -> Networking -> TCP Proxy**, expose port **`6000`**. Desktop clients share the exact same accounts, rooms, matches, and leaderboard as Web Browser players.
+1. In [Railway](https://railway.com/), choose **Deploy from GitHub Repo** (`DearDK14/ChineseCheckers-GameHub`), using `Dockerfile` and `railway.json`.
+2. Attach a **Volume** mounted at `/app/data` so `accounts.db`, `stats.db`, and `server-keystore.p12` persist across redeploys.
+3. Under **Networking -> Public Networking**, expose port **`8080`** for browser HTTPS/WSS play.
+4. Under **Networking -> TCP Proxy**, expose port **`6000`** for desktop TLS clients.
 
-### Option B — Fly.io (`fly.toml` Raw TCP Service)
+### Option B — Fly.io (`fly.toml`)
 ```bash
 fly auth login
-fly apps create chinesecheckers-gamehub   # edit app name in fly.toml if taken
+fly apps create chinesecheckers-gamehub
 fly volumes create gamehub_data --region sin --size 1
 fly deploy
-fly ips allocate-v4 --shared             # or dedicated IPv4 for raw TCP
+fly ips allocate-v4 --shared
 ```
-Once deployed, players connect using `<your-app>.fly.dev` on port `6000`.
 
-### Option C — Generic Docker Host / Cloud VM
+### Option C — Generic Docker Host
 ```bash
 docker build -t gamehub-server .
-docker run -d --name gamehub --restart unless-stopped -p 6000:6000 -v gamehub_data:/app/data gamehub-server
+docker run -d --name gamehub --restart unless-stopped \
+  -p 6000:6000 -p 8080:8080 \
+  -v gamehub_data:/app/data \
+  gamehub-server
 ```
-Server configuration overrides: `GAMEHUB_PORT` (or `PORT`), `GAMEHUB_DATA_DIR`, and `-Dgamehub.tls=false` (debug only). Client default startup overrides: `-Dgamehub.defaultHost=<host> -Dgamehub.defaultPort=<port>`.
 
-## Architecture
+### Configuration & System Properties
+- **Server:** `GAMEHUB_PORT` / `-Dgamehub.port` (default `6000`), `GAMEHUB_WEB_PORT` / `-Dgamehub.webPort` (default `8080`), `GAMEHUB_DATA_DIR` / `-Dgamehub.dataDir` (default `data/`), `-Dgamehub.tls=false` (plain TCP debug only).
+- **Desktop Client:** `-Dgamehub.defaultHost=<host> -Dgamehub.defaultPort=<port>`.
 
-- **`server/`** — Bounded thread-pool TCP/TLS server (`GameServer`), connection I/O with credential-masked logging (`ClientHandler`), routing (`ServerManager`), auth (`AuthManager`), match stats & leaderboard (`StatsManager`), lobby (`LobbyManager`), rooms (`RoomManager`), and Chinese Checkers engine (`Board`, `ChineseCheckersGame`, `MoveValidator`, `BotMoveHelper`).
-- **`network/`** — `TlsSupport` (auto-generated PKCS12 server keystore + client TOFU certificate fingerprint verification on `TLSv1.3`/`TLSv1.2`), `GameClient`, and `ServerListener`.
-- **`client/`** — Swing GUI (`ChineseCheckersClient`, `BoardPanel`, `AvatarRenderer`, `SoundEngine`) supporting Offline VS Computer, Online Multiplayer, Avatar DPs, Chat with context-aware AI replies, Leaderboard, and synthesized Web/JavaSound effects.
+## Architecture & Project Structure
+
+- **`server/`** — Bounded thread-pool TLS TCP server (`GameServer`), connection I/O with secret-masked logging (`ClientHandler`), protocol router & timers (`ServerManager`), PBKDF2 authentication & recovery (`AuthManager`), match stats & ELO (`StatsManager`), lobby (`LobbyManager`), rooms (`RoomManager`, `GameRoom`), Chinese Checkers rules & AI (`Board`, `MoveValidator`, `ChineseCheckersGame`, `BotMoveHelper`), and embedded HTTP/WebSocket gateway (`WebGatewayServer`).
+- **`web/`** — Responsive single-page web client (`index.html`, `app.js`, `styles.css`, plus `/health` & internal `dashboard.html`).
+- **`network/`** — `TlsSupport` (`TLSv1.3`/`TLSv1.2`, auto-generated PKCS12 keystore, client TOFU fingerprint verification), `GameClient`, and `ServerListener`.
+- **`client/`** — Swing desktop GUI (`ChineseCheckersClient`, `BoardPanel`, `AvatarRenderer`, `SoundEngine`).
 - **`model/`** — `BoardState` and `RoomInfo`.
-- **`tests/`** — Dependency-free automated test suite (`81` tests covering board geometry, move validation, rules, PBKDF2 authentication & persistence, log sanitization, stats/leaderboard, rooms, TLS sockets, and WebSocket gateway integration).
+- **`tests/`** — Dependency-free automated test suite (`82` tests across 8 suites covering board geometry, jump/hop validation, game rules, PBKDF2 auth & recovery, log sanitization, ELO/leaderboard, rooms, TLS sockets, and HTTP/WebSocket integration).
 
-## Feature notes
+## Security & Persistence
 
-**True 6-pointed star board.** The board is the classic 121-hole hexagram (61-cell central hexagon plus six 10-cell point triangles). Winning requires filling all 10 holes of the corner directly opposite a player's starting corner.
-
-**Single-Turn Multi-Jumps.** `MoveValidator` computes both adjacent 1-step hops and complete reachable jump chains (including multi-hop zig-zag jumps over any players' marbles without capturing/removing jumped marbles). Selecting any valid hop or multi-jump destination executes the full move (animating through each intermediate landing point) and immediately advances the turn to the next player — matching both `ChineseCheckersGame` and the automated test suite.
-
-**Reconnect & Grace Window.** An unexpected disconnect keeps the player's session, lobby presence, and room membership alive for a 20-second grace window. The client automatically retries in the background and sends `RESUME|sessionId`, allowing `ServerManager` to rebind the session and resend room/game state.
-
-**Security & Persistence.**
-- **Log Sanitization:** `ClientHandler.sanitizeForLog` masks passwords in `LOGIN`/`REGISTER` commands and session tokens in `RESUME` commands before writing server logs.
-- **Strong Password Hashing:** `AuthManager` uses salted **`PBKDF2WithHmacSHA256`** (65,536 iterations, 256-bit derived key, per-user 16-byte `SecureRandom` salt) with temporary failed-login throttling and transparent upgrade for legacy hashes.
-- **TLS Encryption:** Connections default to `TLSv1.3` / `TLSv1.2` (`SSLSocket` / `SSLServerSocket`). The server auto-generates `data/server-keystore.p12` on first startup via JDK `keytool`. (Plain TCP debugging can be opted into with `-Dgamehub.tls=false` on both server and client.)
-- **Data Storage:** Verified accounts (`data/accounts.db`), ranked online stats (`data/stats.db`), and server keys live under `data/` (excluded from Git via `.gitignore`).
+- **Strong Hashing (`PBKDF2WithHmacSHA256`):** Passwords and normalized security recovery answers use 65,536 iterations, 256-bit keys, and per-secret 16-byte `SecureRandom` salts, with transparent upgrade for legacy hashes and an 8-attempt / 15-second brute-force lockout.
+- **Log Sanitization:** `ClientHandler.sanitizeForLog` masks passwords, security answers, and session tokens (`LOGIN`, `REGISTER`, `RECOVER_PASSWORD`, `RECOVER_ACCOUNT`, `SET_RECOVERY`, `RESUME`) before printing server logs.
+- **TLS Encryption:** Desktop sockets default to `TLSv1.3` / `TLSv1.2` with an auto-generated `data/server-keystore.p12`; web traffic runs over HTTPS/WSS in cloud deployments.
+- **Persistent Storage:** `accounts.db`, `stats.db`, and `server-keystore.p12` live under `data/` (or `/app/data` in Docker) and are excluded from Git via `.gitignore`.
